@@ -1,4 +1,4 @@
-.TH SPI 1 "2026-11-28" "SPI 3.0.3" "User Commands"
+.TH SPI 1 "2026-11-28" "SPI 3.0.4" "User Commands"
 .SH NAME
 spi \- System Package Installer for Debian-based and Runget systems
 .SH SYNOPSIS
@@ -69,6 +69,38 @@ Update APT, Flatpak and existing distrobox containers.
 .TP
 .B version
 Print the SPI version.
+.SH OUTPUT MARKERS
+SPI never prints emoji. Status lines start with plain text markers, also
+listed by
+.B spi help
+and in the README:
+.TP
+.B [OK]
+Success: the operation completed.
+.TP
+.B [!]
+Error or warning; details follow on the same line.
+.TP
+.B [..]
+In progress, for example fixing broken dependencies.
+.TP
+.B [?]
+Search results for the given query.
+.TP
+.B [x]
+Removal: cache files that will be deleted.
+.TP
+.B [i]
+Informational header of a list or table.
+.PP
+Operation lines also name their source:
+.BR [APT] ,
+.BR [SPI] ,
+.BR [DNF] ,
+.BR [AUR] ,
+.BR [Flatpak] ,
+.BR [Archive] ,
+.BR [Alien] .
 .SH FILES
 .TP
 .I /etc/spi/repo/packages.txt

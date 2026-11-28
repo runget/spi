@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # RDT - Runget/SPI Driver Tool
-# Version 3.0.3. Part of SPI, GPL-3.0-or-later.
+# Version 3.0.4. Part of SPI, GPL-3.0-or-later.
 
 set -o pipefail
 
-VERSION="3.0.3"
+VERSION="3.0.4"
 DEFAULT_DB_URL="https://github.com/Kolyadual/spi/releases/download/spi/drivers.txt"
 DB_URL="${SPI_DRIVER_URL:-$DEFAULT_DB_URL}"
 LOCAL_DB="${SPI_DRIVER_LOCAL:-/etc/spi/repo/drivers.txt}"
@@ -17,12 +17,12 @@ cleanup() {
 trap cleanup EXIT
 
 die() {
-    printf 'Ошибка: %s\n' "$*" >&2
+    printf '[!] %s\n' "$*" >&2
     exit 1
 }
 
 warn() {
-    printf 'Предупреждение: %s\n' "$*" >&2
+    printf '[!] %s\n' "$*" >&2
 }
 
 need_root() {
@@ -75,7 +75,7 @@ validate_driver() {
 list_drivers() {
     fetch_db
 
-    printf 'Доступные драйверы:\n'
+    printf '[i] Доступные драйверы:\n'
     cut -d: -f1 "$DB_FILE" | tr -d '\r' | grep -E '^[A-Za-z0-9_.+-]+$' | sort -u
 }
 
@@ -94,7 +94,7 @@ install_driver() {
 
     line="$(awk -F: -v d="$driver" '{ sub(/\r$/, "") } $1 == d { print; exit }' "$DB_FILE")"
     if [ -z "$line" ]; then
-        printf 'Ошибка: драйвер "%s" не найден.\n' "$driver" >&2
+        printf '[!] драйвер "%s" не найден.\n' "$driver" >&2
         printf 'Доступные варианты: ' >&2
         cut -d: -f1 "$DB_FILE" | tr -d '\r' | grep -E '^[A-Za-z0-9_.+-]+$' | sort -u | tr '\n' ' ' >&2
         printf '\n' >&2
@@ -111,10 +111,10 @@ install_driver() {
         fi
     done
 
-    printf 'Установка драйверов для %s: %s\n' "$driver" "$packages"
+    printf '[..] Установка драйверов для %s: %s\n' "$driver" "$packages"
     DEBIAN_FRONTEND=noninteractive apt-get install -y -- "${pkg_list[@]}" \
         || die "apt-get не смог установить пакеты для $driver"
-    printf 'Готово.\n'
+    printf '[OK] Готово.\n'
 }
 
 show_help() {

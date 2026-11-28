@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SPM - Simple Package Manager for SPI.
 
-Version 3.0.3. Reads the SPI package list, downloads .deb files and installs
+Version 3.0.4. Reads the SPI package list, downloads .deb files and installs
 them with apt-get. Part of SPI (GPL-3.0-or-later).
 """
 
@@ -31,7 +31,7 @@ except ImportError:
     sys.exit(1)
 
 
-VERSION = "3.0.3"
+VERSION = "3.0.4"
 DEFAULT_REPO_URL = "https://github.com/Kolyadual/spi/releases/download/spi/packages.txt"
 MAX_REPO_BYTES = 5 * 1024 * 1024
 DEB_MAGIC = b"!<arch>\n"

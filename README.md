@@ -5,13 +5,23 @@
 Это форк [SPI 2.0](https://github.com/Kolyadual/spi) от Kolyadual с исправлением
 регрессий, ошибок и переработкой опасных мест.
 
-**Версия:** 3.0.3  
+**Версия:** 3.0.4  
 **Лицензия:** GNU GPL v3.0 или новее  
-**Пакет:** `spi_v3.0.3.deb` (архитектура `all`)
+**Пакет:** `spi_v3.0.4.deb` (архитектура `all`)
 
 ---
 
 ## Что нового в v3
+
+### v3.0.4
+
+- В `spi help` добавлен раздел «Обозначения в выводе»: расшифровка каждого
+  маркера (`[OK]`, `[!]`, `[..]`, `[?]`, `[x]`, `[i]`) и тегов источника.
+- Те же обозначения описаны в README и man-странице.
+- Ошибки и предупреждения самого `spi` и `rdt` теперь тоже помечаются `[!]`,
+  списки — `[i]`, установка драйверов — `[..]` и `[OK]`.
+- Добавлен тест: каждый маркер, встречающийся в выводе, обязан быть описан
+  в `spi help`.
 
 ### v3.0.3
 
@@ -118,13 +128,13 @@ SPI сам установит отсутствующий бэкенд при п�
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y ./spi_v3.0.3.deb
+sudo apt-get install -y ./spi_v3.0.4.deb
 ```
 
 Если `apt-get install ./...` недоступен:
 
 ```bash
-sudo dpkg -i spi_v3.0.3.deb
+sudo dpkg -i spi_v3.0.4.deb
 sudo apt-get -f install -y
 ```
 
@@ -139,7 +149,7 @@ spi list
 ### Обновление с v2
 
 ```bash
-sudo apt-get install -y ./spi_v3.0.3.deb
+sudo apt-get install -y ./spi_v3.0.4.deb
 ```
 
 Файлы в `/etc/spi/repo/` объявлены как `conffiles`, поэтому ваш изменённый
@@ -184,9 +194,11 @@ spi run spotify
 spi install --flatpak org.gimp.GIMP
 spi remove  --flatpak org.gimp.GIMP
 
-# Драйверы
+# Драйверы (rdt — отдельная команда для тех же действий)
 spi drivers-list
 sudo spi install --driver nvidia
+rdt list
+sudo rdt install nvidia
 
 # Архивы
 sudo spi install --archive myapp.tar.xz
@@ -206,6 +218,25 @@ sudo spi update
 > профилем пользователя. Не запускайте их через sudo без необходимости.
 > Если sudo всё же использован, SPI выполнит distrobox-операции от имени
 > `SUDO_USER`.
+
+---
+
+## Обозначения в выводе
+
+SPI не использует эмодзи. Строки состояния начинаются с текстовых маркеров;
+они же перечислены в `spi help`:
+
+| Маркер | Значение |
+|--------|----------|
+| `[OK]` | Успех: операция выполнена. |
+| `[!]` | Ошибка или предупреждение; подробности в той же строке. |
+| `[..]` | Выполняется: идёт работа, например исправление зависимостей. |
+| `[?]` | Поиск: результаты по запросу. |
+| `[x]` | Удаление: файлы кэша, которые будут стёрты. |
+| `[i]` | Информация: заголовок списка или таблицы. |
+
+Кроме того, строки операций помечаются источником:
+`[APT]`, `[SPI]`, `[DNF]`, `[AUR]`, `[Flatpak]`, `[Archive]`, `[Alien]`.
 
 ---
 
@@ -304,7 +335,7 @@ podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
 '
 ```
 
-Результат: `spi_v3.0.3.deb` в корне проекта.
+Результат: `spi_v3.0.4.deb` в корне проекта.
 
 Полный набор проверок (shellcheck, py_compile, lintian, функциональные тесты):
 
@@ -331,7 +362,7 @@ src/spm              менеджер репозитория и загрузчи
 src/rdt              менеджер драйверов
 packages.txt         список пакетов SPI
 drivers.txt          список драйверов
-packaging/           control, postinst, conffiles, changelog, copyright, man
+packaging/           control, postinst, conffiles, changelog, copyright, man (spi.1, rdt.1)
 build.sh             сборка deb
 tests/smoke.sh       функциональные тесты в контейнере
 README.md

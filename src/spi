@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPI - System Package Installer
-# Version 3.0.3 (fork of SPI 2.0 by Kolyadual)
+# Version 3.0.4 (fork of SPI 2.0 by Kolyadual)
 # License: GPL-3.0-or-later
 
 set -o pipefail
 
-VERSION="3.0.3"
+VERSION="3.0.4"
 SPI_LIBDIR="${SPI_LIBDIR:-/usr/share/spi}"
 SPM="${SPI_LIBDIR}/spm"
 RDT="${SPI_LIBDIR}/rdt"
@@ -42,9 +42,9 @@ trap cleanup_temp_dirs EXIT
 
 info()    { printf '%b\n' "${BLUE}[SPI]${NC} $*"; }
 success() { printf '%b\n' "${GREEN}$*${NC}"; }
-warn()    { printf '%b\n' "${YELLOW}Предупреждение:${NC} $*" >&2; }
-die()     { printf '%b\n' "${RED}Ошибка:${NC} $*" >&2; exit 1; }
-usage_die() { printf '%b\n' "${RED}Ошибка:${NC} $*" >&2; printf '\n' >&2; show_help >&2; exit 2; }
+warn()    { printf '%b\n' "${YELLOW}[!]${NC} $*" >&2; }
+die()     { printf '%b\n' "${RED}[!]${NC} $*" >&2; exit 1; }
+usage_die() { printf '%b\n' "${RED}[!]${NC} $*" >&2; printf '\n' >&2; show_help >&2; exit 2; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -641,6 +641,15 @@ show_help() {
     printf '%s\n' "  sudo spi update                       Обновить APT, Flatpak и контейнеры"
     printf '%s\n' "  spi version                           Показать версию"
     printf '%s\n' "  spi help                              Показать эту справку"
+    printf '\n'
+    printf '%b\n' "${YELLOW}Обозначения в выводе:${NC}"
+    printf '%s\n' "  [OK]  успех: операция выполнена"
+    printf '%s\n' "  [!]   ошибка или предупреждение, подробности в той же строке"
+    printf '%s\n' "  [..]  выполняется: идёт работа, например исправление зависимостей"
+    printf '%s\n' "  [?]   поиск: результаты по запросу"
+    printf '%s\n' "  [x]   удаление: файлы кэша, которые будут стёрты"
+    printf '%s\n' "  [i]   информация: заголовок списка или таблицы"
+    printf '%s\n' "  [APT] [SPI] [DNF] [AUR] [Flatpak] [Archive] — источник операции"
     printf '\n'
     printf '%s\n' "Пути: /etc/spi/repo (список пакетов), /var/cache/spi/downloads (кэш для root),"
     printf '%s\n' "      ~/.cache/spi/downloads (кэш пользователя)."

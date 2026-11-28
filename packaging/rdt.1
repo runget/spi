@@ -1,0 +1,62 @@
+.TH RDT 1 "2026-11-28" "SPI 3.0.4" "User Commands"
+.SH NAME
+rdt \- driver manager for SPI
+.SH SYNOPSIS
+.B rdt
+.I command
+.RI [ arguments ]
+.SH DESCRIPTION
+.B rdt
+installs driver bundles for Debian-based systems and is part of SPI.
+It reads a driver list that maps a type to a set of APT packages.
+The same actions are available through
+.B spi drivers-list
+and
+.B spi install --driver
+.
+.PP
+Status lines use the same plain text markers as SPI:
+.B [OK]
+(success),
+.B [!]
+(error or warning),
+.B [..]
+(in progress) and
+.B [i]
+(informational header).
+.SH COMMANDS
+.TP
+.B list
+Print the available driver types.
+.TP
+.B install \fItype\fR
+Install the packages for the given type. Requires root.
+.TP
+.B version
+Print the rdt version.
+.TP
+.B help
+Show usage information.
+.SH FILES
+.TP
+.I /etc/spi/repo/drivers.txt
+Local fallback driver list.
+.SH ENVIRONMENT
+.TP
+.B SPI_DRIVER_URL
+Override the URL of the driver list.
+.TP
+.B SPI_DRIVER_LOCAL
+Override the local fallback file.
+.SH EXAMPLES
+.nf
+sudo rdt install nvidia
+rdt list
+.fi
+.SH SEE ALSO
+.BR spi (1),
+.BR apt-get (8)
+.SH AUTHOR
+RDT is part of SPI 3.0.x by parovozvless and kirilldual0987; SPI 2.0 and
+earlier by Kolyadual.  Licensed under the GNU General Public License
+version 3 or later.

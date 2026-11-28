@@ -125,6 +125,8 @@ gzip -t /usr/share/doc/spi/changelog.gz
 ok "changelog.gz корректен"
 gzip -t /usr/share/man/man1/spi.1.gz
 ok "man-страница корректна"
+gzip -t /usr/share/man/man1/rdt.1.gz
+ok "man-страница rdt корректна"
 
 echo "== Базовый CLI =="
 check_rc "spi version" 0 spi version
@@ -133,6 +135,11 @@ check_rc "spi --version" 0 spi --version
 assert_contains "spi --version содержит ${VERSION}" "SPI ${VERSION}"
 check_rc "spi help" 0 spi help
 assert_contains "help содержит install" "install --apt"
+assert_contains "help содержит раздел обозначений" "Обозначения в выводе"
+for marker in "[OK]" "[!]" "[..]" "[?]" "[x]" "[i]"; do
+    assert_contains "help описывает $marker" "$marker"
+done
+assert_contains "help описывает теги источника" "[APT] [SPI] [DNF] [AUR] [Flatpak] [Archive]"
 check_rc "spi list" 0 spi list
 assert_contains "list содержит chrome" "chrome"
 check_rc "spi list games" 0 spi list games
@@ -334,6 +341,9 @@ echo "== Драйверы =="
 printf 'test:coreutils\n' >"$WORK/drivers.txt"
 check_rc "rdt version" 0 /usr/share/spi/rdt version
 assert_contains "версия rdt" "RDT ${VERSION}"
+check_rc "rdt доступен в PATH" 0 rdt version
+assert_eq "rdt — симлинк на /usr/share/spi/rdt" \
+    "$(readlink -f /usr/bin/rdt)" "/usr/share/spi/rdt"
 check_rc "rdt list" 0 env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt list
 assert_contains "драйвер test в списке" "test"
 check_rc "spi drivers-list" 0 env SPI_DRIVER_URL="file://$WORK/drivers.txt" spi drivers-list
@@ -467,6 +477,36 @@ PY
     fi
 }
 
+assert_markers_documented() {
+    local desc="$1"
+    shift
+    if python3 - "$@" <<'PY'
+import re
+import subprocess
+import sys
+
+pattern = re.compile(r"\[(OK|!|\.\.|\?|x|i)\]")
+used = {}
+for name in sys.argv[1:]:
+    for number, line in enumerate(open(name, encoding="utf-8"), 1):
+        for match in pattern.finditer(line):
+            used.setdefault(match.group(0), f"{name}:{number}")
+
+help_text = subprocess.run(["spi", "help"], capture_output=True, text=True).stdout
+missing = {marker: where for marker, where in used.items() if marker not in help_text}
+if missing:
+    for marker, where in sorted(missing.items()):
+        print(f"{marker} используется в {where}, но не описан в spi help", file=sys.stderr)
+    sys.exit(1)
+print("маркеры:", " ".join(sorted(used)))
+PY
+    then
+        ok "$desc"
+    else
+        fail "$desc"
+    fi
+}
+
 echo "== Статические проверки =="
 for script in src/spi src/rdt build.sh tests/smoke.sh; do
     check_rc "bash -n $script" 0 bash -n "$script"
@@ -475,7 +515,13 @@ check_rc "py_compile src/spm" 0 python3 -m py_compile src/spm
 assert_no_emoji "нет эмодзи в исходниках и документации" \
     src/spi src/spm src/rdt README.md CHANGELOG.md packages.txt drivers.txt \
     build.sh tests/smoke.sh packaging/control packaging/changelog \
-    packaging/copyright packaging/spi.1
+    packaging/copyright packaging/spi.1 packaging/rdt.1
+assert_markers_documented "все маркеры вывода описаны в spi help" \
+    src/spi src/spm src/rdt
+check_rc "man-страница описывает маркеры" 0 \
+    grep -q 'OUTPUT MARKERS' packaging/spi.1
+check_rc "README описывает маркеры" 0 \
+    grep -q 'Обозначения в выводе' README.md
 check_rc "repo-update по умолчанию — upstream Kolyadual" 0 \
     grep -q 'Kolyadual/spi/releases/download/spi/packages.txt' src/spm
 check_rc "drivers по умолчанию — upstream Kolyadual" 0 \

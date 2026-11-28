@@ -1,3 +1,15 @@
+spi (3.0.4) unstable; urgency=medium
+
+  * Document every output marker in "spi help": [OK], [!], [..], [?], [x],
+    [i] and the source tags. Mirror the legend in README and the man page.
+  * Use [!] for spi/rdt errors and warnings, [i] for lists and [..]/[OK] for
+    driver installation.
+  * Add a test that every marker used in output is described in help.
+  * Provide /usr/bin/rdt as a symlink to /usr/share/spi/rdt so the command
+    works as documented in its own help.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Sat, 28 Nov 2026 21:00:00 +0300
+
 spi (3.0.3) unstable; urgency=medium
 
   * Replace emoji in CLI output with plain text markers: [OK], [!], [..],

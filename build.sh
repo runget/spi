@@ -17,7 +17,7 @@ done
 
 for file in src/spi src/spm src/rdt packages.txt drivers.txt README.md \
             packaging/control packaging/postinst packaging/conffiles \
-            packaging/changelog packaging/copyright packaging/spi.1; do
+            packaging/changelog packaging/copyright packaging/spi.1 packaging/rdt.1; do
     [ -f "$ROOT/$file" ] || { echo "Ошибка: отсутствует $file" >&2; exit 1; }
 done
 
@@ -28,15 +28,18 @@ chmod 0755 "$STAGE"
 install -Dm755 src/spi                    "$STAGE/usr/bin/spi"
 install -Dm755 src/spm                    "$STAGE/usr/share/spi/spm"
 install -Dm755 src/rdt                    "$STAGE/usr/share/spi/rdt"
+ln -s ../share/spi/rdt                    "$STAGE/usr/bin/rdt"
 install -Dm644 packages.txt               "$STAGE/etc/spi/repo/packages.txt"
 install -Dm644 drivers.txt                "$STAGE/etc/spi/repo/drivers.txt"
 install -Dm644 README.md                  "$STAGE/usr/share/doc/spi/README.md"
 install -Dm644 packaging/copyright        "$STAGE/usr/share/doc/spi/copyright"
 install -Dm644 packaging/changelog        "$STAGE/usr/share/doc/spi/changelog"
 install -Dm644 packaging/spi.1            "$STAGE/usr/share/man/man1/spi.1"
+install -Dm644 packaging/rdt.1            "$STAGE/usr/share/man/man1/rdt.1"
 
 gzip -9n "$STAGE/usr/share/doc/spi/changelog"
 gzip -9n "$STAGE/usr/share/man/man1/spi.1"
+gzip -9n "$STAGE/usr/share/man/man1/rdt.1"
 
 install -d -m 0755 "$STAGE/DEBIAN"
 install -Dm644 packaging/conffiles        "$STAGE/DEBIAN/conffiles"
