@@ -1,13 +1,13 @@
 Package: spi
-Version: 3.0
+Version: 3.0.1
 Section: admin
 Priority: optional
 Architecture: all
-Maintainer: parovozvless <parovozvless@users.noreply.github.com>
+Maintainer: kirilldual0987 <kirilldual0987@users.noreply.github.com>
 Installed-Size: 96
 Depends: python3 (>= 3.8), python3-requests, curl, ca-certificates
 Suggests: distrobox, podman, docker.io, flatpak, alien, shellcheck
-Homepage: https://github.com/parovozvless/spiv3deb
+Homepage: https://github.com/runget/spi
 Description: System Package Installer for Runget and Debian-based systems
  SPI is a unified package installer that works with APT, the SPI .deb
  repository, distrobox containers (Fedora DNF and Arch AUR), Flatpak,

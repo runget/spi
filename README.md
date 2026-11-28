@@ -4,13 +4,19 @@
 Это форк [SPI 2.0](https://github.com/Kolyadual/spi) от Kolyadual с исправлением
 регрессий, ошибок и переработкой опасных мест.
 
-**Версия:** 3.0  
+**Версия:** 3.0.1  
 **Лицензия:** GNU GPL v3.0 или новее  
-**Пакет:** `spi_v3.0.deb` (архитектура `all`)
+**Пакет:** `spi_v3.0.1.deb` (архитектура `all`)
 
 ---
 
 ## Что нового в v3
+
+### v3.0.1
+
+- `spi repo-update` и список драйверов по умолчанию снова используют исходный
+  репозиторий Kolyadual, поэтому обновление работает без авторизации.
+- Проект перенесён в `https://github.com/runget/spi`.
 
 ### Исправленные баги v2
 
@@ -96,13 +102,13 @@ SPI сам установит отсутствующий бэкенд при п�
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y ./spi_v3.0.deb
+sudo apt-get install -y ./spi_v3.0.1.deb
 ```
 
 Если `apt-get install ./...` недоступен:
 
 ```bash
-sudo dpkg -i spi_v3.0.deb
+sudo dpkg -i spi_v3.0.1.deb
 sudo apt-get -f install -y
 ```
 
@@ -117,7 +123,7 @@ spi list
 ### Обновление с v2
 
 ```bash
-sudo apt-get install -y ./spi_v3.0.deb
+sudo apt-get install -y ./spi_v3.0.1.deb
 ```
 
 Файлы в `/etc/spi/repo/` объявлены как `conffiles`, поэтому ваш изменённый
@@ -189,14 +195,23 @@ sudo spi update
 
 ## Репозиторий пакетов
 
-По умолчанию список обновляется из
-`https://raw.githubusercontent.com/parovozvless/spiv3deb/main/packages.txt`.
+По умолчанию `repo-update` обращается к исходному репозиторию Kolyadual:
 
-Репозиторий `spiv3deb` создан временным и приватным. Пока он приватный,
-`repo-update` без авторизации вернёт 404. Варианты:
+```
+https://github.com/Kolyadual/spi/releases/download/spi/packages.txt
+```
 
-1. сделать репозиторий публичным;
-2. указать свой URL:
+База драйверов по умолчанию также берётся из оригинального репозитория:
+
+```
+https://github.com/Kolyadual/spi/releases/download/spi/drivers.txt
+```
+
+Оба URL публичные, поэтому `spi repo-update` работает без авторизации.
+Собственный репозиторий проекта — `https://github.com/runget/spi`; в нём
+лежат исходники, актуальный `packages.txt` и deb-пакеты.
+
+Чтобы использовать другой список (свой сервер или собственный форк):
 
 ```bash
 sudo spi repo-update --url https://example.org/spi/packages.txt
@@ -266,7 +281,7 @@ podman run --rm -it -v "$PWD:/src:Z" -w /src debian:bookworm bash -lc '
 '
 ```
 
-Результат: `spi_v3.0.deb` в корне проекта.
+Результат: `spi_v3.0.1.deb` в корне проекта.
 
 Полный набор проверок (shellcheck, py_compile, lintian, функциональные тесты):
 

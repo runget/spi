@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # RDT - Runget/SPI Driver Tool
-# Version 3.0. Part of SPI, GPL-3.0-or-later.
+# Version 3.0.1. Part of SPI, GPL-3.0-or-later.
 
 set -o pipefail
 
-VERSION="3.0"
-DEFAULT_DB_URL="https://raw.githubusercontent.com/parovozvless/spiv3deb/main/drivers.txt"
+VERSION="3.0.1"
+DEFAULT_DB_URL="https://github.com/Kolyadual/spi/releases/download/spi/drivers.txt"
 DB_URL="${SPI_DRIVER_URL:-$DEFAULT_DB_URL}"
 LOCAL_DB="${SPI_DRIVER_LOCAL:-/etc/spi/repo/drivers.txt}"
 

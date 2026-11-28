@@ -1,3 +1,12 @@
+spi (3.0.1) unstable; urgency=medium
+
+  * Default repo-update and driver list URLs point to the original
+    upstream Kolyadual/spi release assets, so updates work without a
+    private repository.
+  * Project repository moved to github.com/runget/spi.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Sat, 28 Nov 2026 18:00:00 +0300
+
 spi (3.0) unstable; urgency=medium
 
   * Fork of SPI 2.0 by Kolyadual, focused on bug fixes and reliability.

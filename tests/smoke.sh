@@ -96,7 +96,8 @@ assert_log_not_contains() {
 
 echo "== Сборка пакета =="
 check_rc "build.sh" 0 ./build.sh
-DEB="$ROOT/spi_v3.0.deb"
+VERSION="$(awk '/^Version:/{print $2; exit}' packaging/control)"
+DEB="$ROOT/spi_v${VERSION}.deb"
 assert_file "deb собран" "$DEB"
 if [ ! -f "$DEB" ]; then
     echo "Сборка не удалась, дальнейшие тесты невозможны." >&2
@@ -104,12 +105,12 @@ if [ ! -f "$DEB" ]; then
 fi
 
 echo "== Установка пакета =="
-check_rc "apt-get install ./spi_v3.0.deb" 0 \
+check_rc "apt-get install ./spi_v${VERSION}.deb" 0 \
     apt-get install -y --reinstall --no-install-recommends "$DEB"
 assert_eq "статус пакета установлен" \
     "$(dpkg-query -W -f='${Status}' spi 2>/dev/null)" "install ok installed"
 assert_eq "архитектура all" "$(dpkg-deb -f "$DEB" Architecture)" "all"
-assert_eq "версия 3.0" "$(dpkg-deb -f "$DEB" Version)" "3.0"
+assert_eq "версия ${VERSION}" "$(dpkg-deb -f "$DEB" Version)" "$VERSION"
 assert_eq "права /usr/bin/spi" "$(stat -c %a /usr/bin/spi)" "755"
 assert_eq "права /usr/share/spi/spm" "$(stat -c %a /usr/share/spi/spm)" "755"
 dpkg-deb -e "$DEB" "$WORK/ctrl"
@@ -122,9 +123,9 @@ ok "man-страница корректна"
 
 echo "== Базовый CLI =="
 check_rc "spi version" 0 spi version
-assert_contains "версия 3.0" "SPI 3.0"
+assert_contains "версия ${VERSION}" "SPI ${VERSION}"
 check_rc "spi --version" 0 spi --version
-assert_contains "spi --version содержит 3.0" "SPI 3.0"
+assert_contains "spi --version содержит ${VERSION}" "SPI ${VERSION}"
 check_rc "spi help" 0 spi help
 assert_contains "help содержит install" "install --apt"
 check_rc "spi list" 0 spi list
@@ -327,7 +328,7 @@ check_rc "архив без init.conf отклонён" 1 spi install --archive 
 echo "== Драйверы =="
 printf 'test:coreutils\n' >"$WORK/drivers.txt"
 check_rc "rdt version" 0 /usr/share/spi/rdt version
-assert_contains "версия rdt" "RDT 3.0"
+assert_contains "версия rdt" "RDT ${VERSION}"
 check_rc "rdt list" 0 env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt list
 assert_contains "драйвер test в списке" "test"
 check_rc "spi drivers-list" 0 env SPI_DRIVER_URL="file://$WORK/drivers.txt" spi drivers-list
@@ -425,6 +426,10 @@ for script in src/spi src/rdt build.sh tests/smoke.sh; do
     check_rc "bash -n $script" 0 bash -n "$script"
 done
 check_rc "py_compile src/spm" 0 python3 -m py_compile src/spm
+check_rc "repo-update по умолчанию — upstream Kolyadual" 0 \
+    grep -q 'Kolyadual/spi/releases/download/spi/packages.txt' src/spm
+check_rc "drivers по умолчанию — upstream Kolyadual" 0 \
+    grep -q 'Kolyadual/spi/releases/download/spi/drivers.txt' src/rdt
 if command -v shellcheck >/dev/null 2>&1; then
     check_rc "shellcheck" 0 shellcheck -S warning src/spi src/rdt build.sh tests/smoke.sh
 else
