@@ -1,3 +1,11 @@
+spi (3.0.3) unstable; urgency=medium
+
+  * Replace emoji in CLI output with plain text markers: [OK], [!], [..],
+    [?], [x], [i].
+  * Add a test that fails if emoji appear in sources, docs or package list.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Sat, 28 Nov 2026 20:00:00 +0300
+
 spi (3.0.2) unstable; urgency=medium
 
   * Verified the full test suite on Debian 13 (trixie): 151 checks pass.

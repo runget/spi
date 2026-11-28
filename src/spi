@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPI - System Package Installer
-# Version 3.0.2 (fork of SPI 2.0 by Kolyadual)
+# Version 3.0.3 (fork of SPI 2.0 by Kolyadual)
 # License: GPL-3.0-or-later
 
 set -o pipefail
 
-VERSION="3.0.2"
+VERSION="3.0.3"
 SPI_LIBDIR="${SPI_LIBDIR:-/usr/share/spi}"
 SPM="${SPI_LIBDIR}/spm"
 RDT="${SPI_LIBDIR}/rdt"

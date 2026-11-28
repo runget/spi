@@ -426,11 +426,56 @@ assert_log_contains "flatpak update вызван" "flatpak update -y"
 assert_log_contains "dnf update вызван" "sudo dnf update -y"
 assert_log_contains "pacman -Syu вызван" "sudo pacman -Syu --noconfirm"
 
+assert_no_emoji() {
+    local desc="$1"
+    shift
+    if python3 - "$@" <<'PY'
+import pathlib
+import sys
+
+RANGES = [
+    (0x1F000, 0x1FAFF),
+    (0x2600, 0x27BF),
+    (0x2B00, 0x2BFF),
+    (0xFE0F, 0xFE0F),
+    (0x200D, 0x200D),
+    (0x1F1E6, 0x1F1FF),
+]
+
+def is_emoji(ch):
+    code = ord(ch)
+    return any(low <= code <= high for low, high in RANGES)
+
+bad = []
+for name in sys.argv[1:]:
+    path = pathlib.Path(name)
+    if not path.is_file():
+        continue
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for ch in line:
+            if is_emoji(ch):
+                bad.append(f"{name}:{number}: U+{ord(ch):04X}")
+                break
+if bad:
+    print("\n".join(bad[:20]), file=sys.stderr)
+    sys.exit(1)
+PY
+    then
+        ok "$desc"
+    else
+        fail "$desc"
+    fi
+}
+
 echo "== Статические проверки =="
 for script in src/spi src/rdt build.sh tests/smoke.sh; do
     check_rc "bash -n $script" 0 bash -n "$script"
 done
 check_rc "py_compile src/spm" 0 python3 -m py_compile src/spm
+assert_no_emoji "нет эмодзи в исходниках и документации" \
+    src/spi src/spm src/rdt README.md CHANGELOG.md packages.txt drivers.txt \
+    build.sh tests/smoke.sh packaging/control packaging/changelog \
+    packaging/copyright packaging/spi.1
 check_rc "repo-update по умолчанию — upstream Kolyadual" 0 \
     grep -q 'Kolyadual/spi/releases/download/spi/packages.txt' src/spm
 check_rc "drivers по умолчанию — upstream Kolyadual" 0 \

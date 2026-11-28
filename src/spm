@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SPM - Simple Package Manager for SPI.
 
-Version 3.0.2. Reads the SPI package list, downloads .deb files and installs
+Version 3.0.3. Reads the SPI package list, downloads .deb files and installs
 them with apt-get. Part of SPI (GPL-3.0-or-later).
 """
 
@@ -31,7 +31,7 @@ except ImportError:
     sys.exit(1)
 
 
-VERSION = "3.0.2"
+VERSION = "3.0.3"
 DEFAULT_REPO_URL = "https://github.com/Kolyadual/spi/releases/download/spi/packages.txt"
 MAX_REPO_BYTES = 5 * 1024 * 1024
 DEB_MAGIC = b"!<arch>\n"
@@ -122,7 +122,7 @@ class SimplePackageManager:
     def load_packages(self):
         if not self.packages_file.exists():
             print(
-                f"❌ Файл {self.packages_file} не найден.\n"
+                f"[!] Файл {self.packages_file} не найден.\n"
                 "   Выполните: sudo spi repo-update",
                 file=sys.stderr,
             )
@@ -131,7 +131,7 @@ class SimplePackageManager:
         try:
             text = self.packages_file.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            print(f"❌ Не удалось прочитать {self.packages_file}: {exc}", file=sys.stderr)
+            print(f"[!] Не удалось прочитать {self.packages_file}: {exc}", file=sys.stderr)
             return []
 
         packages = []
@@ -154,7 +154,7 @@ class SimplePackageManager:
             os.replace(tmp, self.packages_file)
             return True
         except OSError as exc:
-            print(f"❌ Не удалось сохранить список пакетов: {exc}", file=sys.stderr)
+            print(f"[!] Не удалось сохранить список пакетов: {exc}", file=sys.stderr)
             return False
 
     def source_url(self):
@@ -174,11 +174,11 @@ class SimplePackageManager:
     def update_packages_list(self, url=None, save_url=False):
         source = (url or self.source_url()).strip()
         if not re.match(r"^https?://", source):
-            print(f"❌ Некорректный URL списка пакетов: {source}", file=sys.stderr)
+            print(f"[!] Некорректный URL списка пакетов: {source}", file=sys.stderr)
             return False
 
         if os.geteuid() != 0 and not os.access(self.repo_dir, os.W_OK):
-            print("❌ Для обновления списка нужны права root: sudo spi repo-update", file=sys.stderr)
+            print("[!] Для обновления списка нужны права root: sudo spi repo-update", file=sys.stderr)
             return False
 
         print(f"Обновление списка пакетов из {source} ...", flush=True)
@@ -196,7 +196,7 @@ class SimplePackageManager:
                     chunks.append(chunk)
             text = b"".join(chunks).decode("utf-8", errors="replace")
         except (requests.RequestException, ValueError) as exc:
-            print(f"❌ Ошибка при загрузке списка пакетов: {exc}", file=sys.stderr)
+            print(f"[!] Ошибка при загрузке списка пакетов: {exc}", file=sys.stderr)
             return False
 
         packages = []
@@ -216,7 +216,7 @@ class SimplePackageManager:
             packages.append(package)
 
         if not packages:
-            print("❌ Новый список пуст или повреждён; старый файл не изменён.", file=sys.stderr)
+            print("[!] Новый список пуст или повреждён; старый файл не изменён.", file=sys.stderr)
             return False
 
         if not self.save_packages(packages):
@@ -228,9 +228,9 @@ class SimplePackageManager:
                 self.url_file.write_text(source + "\n", encoding="utf-8")
                 os.chmod(self.url_file, 0o644)
             except OSError as exc:
-                print(f"⚠️  Не удалось сохранить URL источника: {exc}", file=sys.stderr)
+                print(f"[!] Не удалось сохранить URL источника: {exc}", file=sys.stderr)
 
-        print(f"✅ Список пакетов обновлён: {len(packages)} записей.")
+        print(f"[OK] Список пакетов обновлён: {len(packages)} записей.")
         if duplicates:
             print(f"   Пропущено дубликатов: {duplicates}")
         if skipped:
@@ -247,7 +247,7 @@ class SimplePackageManager:
             return 1
 
         print("\n" + "=" * 92)
-        print(f"{'📦 ПАКЕТЫ SPI ' + VERSION:^92}")
+        print(f"{'[i] ПАКЕТЫ SPI ' + VERSION:^92}")
         print("=" * 92)
 
         shown = 0
@@ -283,10 +283,10 @@ class SimplePackageManager:
                 found.append((index, package))
 
         if not found:
-            print(f"❌ Пакеты по запросу '{query}' не найдены")
+            print(f"[!] Пакеты по запросу '{query}' не найдены")
             return 1
 
-        print(f"\n🔍 Результаты поиска для '{query}':")
+        print(f"\n[?] Результаты поиска для '{query}':")
         print("=" * 92)
         for index, package in found:
             print(f"\n{index:3d}. {package['name']}")
@@ -300,14 +300,14 @@ class SimplePackageManager:
 
     def resolve_package(self, target, packages):
         if target is None:
-            print("❌ Укажите имя или номер пакета", file=sys.stderr)
+            print("[!] Укажите имя или номер пакета", file=sys.stderr)
             return None
 
         if re.fullmatch(r"\d+", str(target)):
             index = int(target)
             if 1 <= index <= len(packages):
                 return packages[index - 1]
-            print(f"❌ Пакет с номером {index} не найден (всего {len(packages)})", file=sys.stderr)
+            print(f"[!] Пакет с номером {index} не найден (всего {len(packages)})", file=sys.stderr)
             return None
 
         needle = str(target).lower()
@@ -320,10 +320,10 @@ class SimplePackageManager:
             return partial[0]
         if len(partial) > 1:
             names = ", ".join(package["name"] for package in partial[:10])
-            print(f"❌ Несколько пакетов подходят под '{target}': {names}", file=sys.stderr)
+            print(f"[!] Несколько пакетов подходят под '{target}': {names}", file=sys.stderr)
             return None
 
-        print(f"❌ Пакет '{target}' не найден", file=sys.stderr)
+        print(f"[!] Пакет '{target}' не найден", file=sys.stderr)
         return None
 
     # ------------------------------------------------------------------
@@ -365,7 +365,7 @@ class SimplePackageManager:
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            print(f"❌ Не удалось создать каталог загрузок {self.download_dir}: {exc}", file=sys.stderr)
+            print(f"[!] Не удалось создать каталог загрузок {self.download_dir}: {exc}", file=sys.stderr)
             return None
 
         final_path = self.download_dir / self._filename_for(package)
@@ -408,11 +408,11 @@ class SimplePackageManager:
                 raise ValueError("скачанный файл не является deb-пакетом (проверьте URL)")
 
             os.replace(part_path, final_path)
-            print(f"✅ Пакет загружен: {final_path} ({final_path.stat().st_size} байт)")
+            print(f"[OK] Пакет загружен: {final_path} ({final_path.stat().st_size} байт)")
             return final_path
         except (requests.RequestException, OSError, ValueError) as exc:
             part_path.unlink(missing_ok=True)
-            print(f"❌ Ошибка загрузки: {exc}", file=sys.stderr)
+            print(f"[!] Ошибка загрузки: {exc}", file=sys.stderr)
             return None
 
     # ------------------------------------------------------------------
@@ -449,7 +449,7 @@ class SimplePackageManager:
     def install_package(self, target, force=False):
         if os.geteuid() != 0:
             print(
-                "❌ Установка требует права root. Запустите: sudo spi install --spi <пакет>",
+                "[!] Установка требует права root. Запустите: sudo spi install --spi <пакет>",
                 file=sys.stderr,
             )
             return 2
@@ -458,7 +458,7 @@ class SimplePackageManager:
         if candidate.is_file():
             filepath = candidate.resolve()
         elif str(target).lower().endswith(".deb"):
-            print(f"❌ Файл {target} не найден", file=sys.stderr)
+            print(f"[!] Файл {target} не найден", file=sys.stderr)
             return 1
         else:
             filepath = self.download_package(target, force=force)
@@ -466,11 +466,11 @@ class SimplePackageManager:
                 return 1
 
         if not self._is_deb(filepath):
-            print(f"❌ Файл {filepath} не является корректным deb-пакетом", file=sys.stderr)
+            print(f"[!] Файл {filepath} не является корректным deb-пакетом", file=sys.stderr)
             return 1
 
         if not shutil.which("apt-get"):
-            print("❌ apt-get не найден; установка deb поддерживается только в Debian-подобных системах", file=sys.stderr)
+            print("[!] apt-get не найден; установка deb поддерживается только в Debian-подобных системах", file=sys.stderr)
             return 1
 
         print(f"Установка пакета: {filepath}")
@@ -487,12 +487,12 @@ class SimplePackageManager:
         if result.stdout:
             print(result.stdout.rstrip())
         if result.returncode == 0:
-            print("✅ Пакет успешно установлен.")
+            print("[OK] Пакет успешно установлен.")
             return 0
 
         if result.stderr:
             print(result.stderr.rstrip(), file=sys.stderr)
-        print("🔄 Пробую исправить зависимости...")
+        print("[..] Пробую исправить зависимости...")
         fix = subprocess.run(
             ["apt-get", "--fix-broken", "install", "-y"],
             capture_output=True,
@@ -507,10 +507,10 @@ class SimplePackageManager:
 
         package_name = self._deb_package_name(filepath)
         if package_name and self._is_installed(package_name):
-            print(f"✅ Пакет {package_name} установлен после исправления зависимостей.")
+            print(f"[OK] Пакет {package_name} установлен после исправления зависимостей.")
             return 0
 
-        print("❌ Установка не удалась.", file=sys.stderr)
+        print("[!] Установка не удалась.", file=sys.stderr)
         return 1
 
     # ------------------------------------------------------------------
@@ -543,13 +543,13 @@ class SimplePackageManager:
             print(f"Нет загруженных пакетов для удаления в {self.download_dir}")
             return 0
 
-        print(f"🗑️  Будет удалено файлов: {len(files)}")
+        print(f"[x] Будет удалено файлов: {len(files)}")
         for path in files:
             print(f"    {path.name}")
 
         if not assume_yes:
             if not sys.stdin.isatty():
-                print("❌ Запуск без терминала: используйте 'spi cleanup --yes'", file=sys.stderr)
+                print("[!] Запуск без терминала: используйте 'spi cleanup --yes'", file=sys.stderr)
                 return 1
             answer = input("\nВы уверены? (y/N): ").strip().lower()
             if answer not in ("y", "yes", "д", "да"):
@@ -562,8 +562,8 @@ class SimplePackageManager:
                 path.unlink()
                 removed += 1
             except OSError as exc:
-                print(f"⚠️  Не удалось удалить {path}: {exc}", file=sys.stderr)
-        print(f"✅ Удалено файлов: {removed}")
+                print(f"[!] Не удалось удалить {path}: {exc}", file=sys.stderr)
+        print(f"[OK] Удалено файлов: {removed}")
         return 0 if removed == len(files) else 1
 
 
@@ -605,11 +605,11 @@ def main(argv=None):
     elif len(words) == 2:
         action, target = words
     else:
-        print("❌ Слишком много аргументов. Используйте: spm <действие> <цель>", file=sys.stderr)
+        print("[!] Слишком много аргументов. Используйте: spm <действие> <цель>", file=sys.stderr)
         return 2
 
     if action not in ACTIONS:
-        print(f"❌ Неизвестное действие: {action}", file=sys.stderr)
+        print(f"[!] Неизвестное действие: {action}", file=sys.stderr)
         print("Доступные действия: " + ", ".join(ACTIONS), file=sys.stderr)
         return 2
 
@@ -618,19 +618,19 @@ def main(argv=None):
 
     if action == "search":
         if not target:
-            print("❌ Укажите поисковый запрос", file=sys.stderr)
+            print("[!] Укажите поисковый запрос", file=sys.stderr)
             return 2
         return manager.search_packages(target)
 
     if action == "download":
         if not target:
-            print("❌ Укажите имя или номер пакета", file=sys.stderr)
+            print("[!] Укажите имя или номер пакета", file=sys.stderr)
             return 2
         return 0 if manager.download_package(target, force=args.force) else 1
 
     if action == "install":
         if not target:
-            print("❌ Укажите имя, номер или путь к .deb", file=sys.stderr)
+            print("[!] Укажите имя, номер или путь к .deb", file=sys.stderr)
             return 2
         return manager.install_package(target, force=args.force)
 
@@ -656,8 +656,8 @@ if __name__ == "__main__":
         print("\nПрервано.", file=sys.stderr)
         sys.exit(130)
     except PermissionError as exc:
-        print(f"❌ Недостаточно прав: {exc}", file=sys.stderr)
+        print(f"[!] Недостаточно прав: {exc}", file=sys.stderr)
         sys.exit(1)
     except OSError as exc:
-        print(f"❌ Ошибка ввода-вывода: {exc}", file=sys.stderr)
+        print(f"[!] Ошибка ввода-вывода: {exc}", file=sys.stderr)
         sys.exit(1)
