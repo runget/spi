@@ -95,9 +95,9 @@ assert_log_not_contains() {
 }
 
 echo "== Сборка пакета =="
-check_rc "build.sh" 0 ./build.sh
+check_rc "build.sh" 0 ./build.sh "$WORK/dist"
 VERSION="$(awk '/^Version:/{print $2; exit}' packaging/control)"
-DEB="$ROOT/spi_v${VERSION}.deb"
+DEB="$WORK/dist/spi_v${VERSION}.deb"
 assert_file "deb собран" "$DEB"
 if [ ! -f "$DEB" ]; then
     echo "Сборка не удалась, дальнейшие тесты невозможны." >&2
