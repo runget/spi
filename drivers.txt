@@ -1,0 +1,5 @@
+nvidia:nvidia-driver nvidia-vaapi-driver firmware-misc-nonfree
+amd:firmware-amd-graphics mesa-va-drivers mesa-vdpau-drivers
+intel:intel-media-driver i965-va-driver-bin libva-intel-dg1-1
+wifi:firmware-linux-nonfree firmware-iwlwifi firmware-realtek firmware-atheros
+audio:pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth libasound2-plugins:i386 pipewire-alsa:i386

@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# RDT - Runget/SPI Driver Tool
+# Version 3.0. Part of SPI, GPL-3.0-or-later.
+
+set -o pipefail
+
+VERSION="3.0"
+DEFAULT_DB_URL="https://raw.githubusercontent.com/parovozvless/spiv3deb/main/drivers.txt"
+DB_URL="${SPI_DRIVER_URL:-$DEFAULT_DB_URL}"
+LOCAL_DB="${SPI_DRIVER_LOCAL:-/etc/spi/repo/drivers.txt}"
+
+TEMP_DB=""
+DB_FILE=""
+cleanup() {
+    [ -n "$TEMP_DB" ] && rm -f -- "$TEMP_DB"
+}
+trap cleanup EXIT
+
+die() {
+    printf 'Ошибка: %s\n' "$*" >&2
+    exit 1
+}
+
+warn() {
+    printf 'Предупреждение: %s\n' "$*" >&2
+}
+
+need_root() {
+    if [ "$(id -u)" -ne 0 ]; then
+        die "для этой операции нужны права root (запустите через sudo)."
+    fi
+}
+
+fetch_db() {
+    local tmp valid=0
+
+    tmp="$(mktemp /tmp/spi-drivers.XXXXXX)" || die "не удалось создать временный файл"
+    TEMP_DB="$tmp"
+
+    if curl -fsSL --connect-timeout 15 --max-time 60 "$DB_URL" -o "$tmp" 2>/dev/null \
+        && [ -s "$tmp" ] \
+        && grep -qE '^[A-Za-z0-9_.+-]+:' "$tmp"; then
+        valid=1
+    fi
+
+    if [ "$valid" -eq 1 ]; then
+        DB_FILE="$tmp"
+        return 0
+    fi
+
+    rm -f -- "$tmp"
+    TEMP_DB=""
+
+    if [ -r "$LOCAL_DB" ] && grep -qE '^[A-Za-z0-9_.+-]+:' "$LOCAL_DB"; then
+        warn "не удалось загрузить базу драйверов; использую локальный файл $LOCAL_DB"
+        DB_FILE="$LOCAL_DB"
+        return 0
+    fi
+
+    die "не удалось загрузить базу драйверов и локальный файл $LOCAL_DB недоступен"
+}
+
+validate_driver() {
+    local driver="$1"
+    [ -n "$driver" ] || die "укажите тип драйвера"
+    case "$driver" in
+        .*|*/*|*[[:space:]]*|*$'\n'*|*$'\t'*) die "некорректное имя драйвера: '$driver'" ;;
+        -*) die "некорректное имя драйвера: '$driver'" ;;
+    esac
+    if ! [[ "$driver" =~ ^[A-Za-z0-9_.+-]+$ ]]; then
+        die "некорректное имя драйвера: '$driver'"
+    fi
+}
+
+list_drivers() {
+    fetch_db
+
+    printf 'Доступные драйверы:\n'
+    cut -d: -f1 "$DB_FILE" | tr -d '\r' | grep -E '^[A-Za-z0-9_.+-]+$' | sort -u
+}
+
+install_driver() {
+    local driver="$1" line packages token
+    local -a pkg_list
+
+    validate_driver "$driver"
+    need_root
+
+    if ! command -v apt-get >/dev/null 2>&1; then
+        die "apt-get не найден; установка драйверов поддерживается только в Debian-подобных системах"
+    fi
+
+    fetch_db
+
+    line="$(awk -F: -v d="$driver" '{ sub(/\r$/, "") } $1 == d { print; exit }' "$DB_FILE")"
+    if [ -z "$line" ]; then
+        printf 'Ошибка: драйвер "%s" не найден.\n' "$driver" >&2
+        printf 'Доступные варианты: ' >&2
+        cut -d: -f1 "$DB_FILE" | tr -d '\r' | grep -E '^[A-Za-z0-9_.+-]+$' | sort -u | tr '\n' ' ' >&2
+        printf '\n' >&2
+        exit 1
+    fi
+
+    packages="${line#*:}"
+    [ -n "$packages" ] || die "для драйвера '$driver' не указаны пакеты"
+
+    read -r -a pkg_list <<< "$packages"
+    for token in "${pkg_list[@]}"; do
+        if ! [[ "$token" =~ ^[A-Za-z0-9.+:_-]+$ ]]; then
+            die "некорректное имя пакета в базе драйверов: '$token'"
+        fi
+    done
+
+    printf 'Установка драйверов для %s: %s\n' "$driver" "$packages"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -- "${pkg_list[@]}" \
+        || die "apt-get не смог установить пакеты для $driver"
+    printf 'Готово.\n'
+}
+
+show_help() {
+    cat <<EOF
+RDT — Driver Tool для SPI $VERSION
+
+Использование:
+  rdt list                 Показать доступные драйверы
+  rdt install <тип>        Установить драйверы (нужен root)
+  rdt version              Показать версию
+
+Пример:
+  sudo rdt install nvidia
+  sudo spi install --driver nvidia
+
+Переменные окружения:
+  SPI_DRIVER_URL           Альтернативный URL базы драйверов
+  SPI_DRIVER_LOCAL         Локальный файл базы (по умолчанию /etc/spi/repo/drivers.txt)
+EOF
+}
+
+case "${1:-}" in
+    list)
+        list_drivers
+        ;;
+    install)
+        [ -n "${2:-}" ] || { show_help >&2; exit 2; }
+        install_driver "$2"
+        ;;
+    version|--version|-V)
+        printf 'RDT %s\n' "$VERSION"
+        ;;
+    help|--help|-h)
+        show_help
+        ;;
+    *)
+        show_help >&2
+        exit 2
+        ;;
+esac

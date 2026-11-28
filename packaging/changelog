@@ -1,0 +1,19 @@
+spi (3.0) unstable; urgency=medium
+
+  * Fork of SPI 2.0 by Kolyadual, focused on bug fixes and reliability.
+  * Fixed undefined check_root function.
+  * Unified the package list path to /etc/spi/repo/packages.txt.
+  * Replaced the incompatible NAME= package list with the documented
+    name|developer|description|url|category format.
+  * Restored lazy distrobox container creation and container checks.
+  * Removed implicit sudo calls; commands now check root explicitly.
+  * Added download timeouts, retries, atomic writes and deb magic checks.
+  * Install local debs with apt-get and verify the final package status.
+  * Added safe init.conf parsing for archive packages.
+  * Export container applications into the invoking user's profile.
+  * Added list, download, downloaded, cleanup and version commands.
+  * Updated or removed dead package URLs.
+  * Added --force for downloads and non-interactive cleanup.
+  * Added conffiles, md5sums, copyright, changelog and a man page.
+
+ -- parovozvless <parovozvless@users.noreply.github.com>  Sat, 28 Nov 2026 12:00:00 +0300

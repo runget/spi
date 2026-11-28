@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Build the SPI Debian package. Run inside a Debian-based container.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+VERSION="$(awk '/^Version:/{print $2; exit}' packaging/control)"
+OUTDIR="${1:-$ROOT}"
+
+for tool in dpkg-deb gzip md5sum install; do
+    command -v "$tool" >/dev/null 2>&1 || {
+        echo "Ошибка: не найден $tool. Установите dpkg-dev." >&2
+        exit 1
+    }
+done
+
+for file in src/spi src/spm src/rdt packages.txt drivers.txt README.md \
+            packaging/control packaging/postinst packaging/conffiles \
+            packaging/changelog packaging/copyright packaging/spi.1; do
+    [ -f "$ROOT/$file" ] || { echo "Ошибка: отсутствует $file" >&2; exit 1; }
+done
+
+STAGE="$(mktemp -d)"
+trap 'rm -rf -- "$STAGE"' EXIT
+chmod 0755 "$STAGE"
+
+install -Dm755 src/spi                    "$STAGE/usr/bin/spi"
+install -Dm755 src/spm                    "$STAGE/usr/share/spi/spm"
+install -Dm755 src/rdt                    "$STAGE/usr/share/spi/rdt"
+install -Dm644 packages.txt               "$STAGE/etc/spi/repo/packages.txt"
+install -Dm644 drivers.txt                "$STAGE/etc/spi/repo/drivers.txt"
+install -Dm644 README.md                  "$STAGE/usr/share/doc/spi/README.md"
+install -Dm644 packaging/copyright        "$STAGE/usr/share/doc/spi/copyright"
+install -Dm644 packaging/changelog        "$STAGE/usr/share/doc/spi/changelog"
+install -Dm644 packaging/spi.1            "$STAGE/usr/share/man/man1/spi.1"
+
+gzip -9n "$STAGE/usr/share/doc/spi/changelog"
+gzip -9n "$STAGE/usr/share/man/man1/spi.1"
+
+install -d -m 0755 "$STAGE/DEBIAN"
+install -Dm644 packaging/conffiles        "$STAGE/DEBIAN/conffiles"
+install -Dm755 packaging/postinst         "$STAGE/DEBIAN/postinst"
+
+INSTALLED_SIZE="$(du -sk "$STAGE" | awk '{print $1}')"
+sed "s/^Installed-Size:.*/Installed-Size: $INSTALLED_SIZE/" packaging/control > "$STAGE/DEBIAN/control"
+chmod 0644 "$STAGE/DEBIAN/control"
+
+(
+    cd "$STAGE"
+    find usr etc -type f -print0 | sort -z | xargs -0 md5sum
+) > "$STAGE/DEBIAN/md5sums"
+chmod 0644 "$STAGE/DEBIAN/md5sums"
+
+mkdir -p "$OUTDIR"
+PACKAGE="$OUTDIR/spi_v${VERSION}.deb"
+dpkg-deb --root-owner-group --build "$STAGE" "$PACKAGE" >/dev/null
+
+echo "Собран пакет: $PACKAGE"
+sha256sum "$PACKAGE"

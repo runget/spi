@@ -1,0 +1,105 @@
+.TH SPI 1 "2026-11-28" "SPI 3.0" "User Commands"
+.SH NAME
+spi \- System Package Installer for Debian-based and Runget systems
+.SH SYNOPSIS
+.B spi
+.I command
+.RI [ arguments ]
+.SH DESCRIPTION
+.B spi
+is a unified package installer.  It can install packages from APT, the
+SPI .deb repository, Fedora DNF and Arch AUR containers managed by
+distrobox, Flatpak, local .deb/.rpm files, driver bundles and
+self-contained tar archives that contain an
+.I init.conf
+file.
+.PP
+Commands that modify the system require root privileges.
+Commands that work with the current user's containers or Flatpak
+profile should be run without sudo.
+.SH COMMANDS
+.TP
+.B install \-\-apt \fIpackage\fR
+Install a package with APT.
+.TP
+.B install \-\-spi \fIpackage|number|file.deb\fR
+Install a package from the SPI repository or a local .deb file.
+.TP
+.B install \-\-yum \fIpackage\fR
+Install a package in the Fedora distrobox container.
+.TP
+.B install \-\-aur \fIpackage\fR
+Install a package from AUR in the Arch distrobox container.
+.TP
+.B install \-\-flatpak \fIapplication-id\fR
+Install a Flatpak application.
+.TP
+.B install \-\-archive \fIfile\fR
+Install a tar archive containing an init.conf file.
+.TP
+.B install \-\-driver \fItype\fR
+Install driver packages for the given type (nvidia, amd, intel, wifi, audio).
+.TP
+.B install \-\-alien \fIfile.rpm\fR
+Convert and install an RPM package with alien.
+.TP
+.B remove \-\-apt|\-\-yum|\-\-aur|\-\-flatpak|\-\-archive \fItarget\fR
+Remove a package or archive application.
+.TP
+.B list [category]
+List packages available in the SPI repository.
+.TP
+.B search \fIquery\fR
+Search APT, SPI, DNF, AUR and Flatpak sources.
+.TP
+.B download \fIpackage|number\fR
+Download a .deb package without installing it.
+.TP
+.B repo\-update [url]
+Update the SPI package list.
+.TP
+.B drivers\-list
+List available driver bundles.
+.TP
+.B run \fIprogram\fR [arguments]
+Run a program from the host or from a distrobox container.
+.TP
+.B update
+Update APT, Flatpak and existing distrobox containers.
+.TP
+.B version
+Print the SPI version.
+.SH FILES
+.TP
+.I /etc/spi/repo/packages.txt
+SPI package list.
+.TP
+.I /etc/spi/repo/drivers.txt
+Local fallback driver list.
+.TP
+.I /var/cache/spi/downloads
+Download cache used by root.
+.TP
+.I ~/.cache/spi/downloads
+Download cache used by unprivileged users.
+.SH ENVIRONMENT
+.TP
+.B SPI_REPO_DIR
+Override the repository directory.
+.TP
+.B SPI_DOWNLOAD_DIR
+Override the download directory.
+.TP
+.B SPI_REPO_URL
+Override the package list URL.
+.TP
+.B SPI_DRIVER_URL
+Override the driver list URL.
+.SH SEE ALSO
+.BR apt (8),
+.BR dpkg (1),
+.BR flatpak (1),
+.BR distrobox (1)
+.SH AUTHOR
+SPI 2.0 and earlier: Kolyadual.  SPI 3.0 modifications: parovozvless.
+Licensed under the GNU General Public License version 3 or later.

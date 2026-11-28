@@ -1,0 +1,663 @@
+#!/usr/bin/env python3
+"""SPM - Simple Package Manager for SPI.
+
+Version 3.0. Reads the SPI package list, downloads .deb files and installs
+them with apt-get. Part of SPI (GPL-3.0-or-later).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+try:
+    import requests
+    from requests.adapters import HTTPAdapter
+    try:
+        from urllib3.util.retry import Retry
+    except Exception:  # pragma: no cover - very old urllib3
+        Retry = None
+except ImportError:
+    sys.stderr.write(
+        "Ошибка: не установлен python3-requests.\n"
+        "Установите его: sudo apt-get install -y python3-requests\n"
+    )
+    sys.exit(1)
+
+
+VERSION = "3.0"
+DEFAULT_REPO_URL = "https://raw.githubusercontent.com/parovozvless/spiv3deb/main/packages.txt"
+MAX_REPO_BYTES = 5 * 1024 * 1024
+DEB_MAGIC = b"!<arch>\n"
+
+
+def _default_download_dir() -> Path:
+    env = os.environ.get("SPI_DOWNLOAD_DIR")
+    if env:
+        return Path(env)
+    if os.geteuid() == 0:
+        return Path("/var/cache/spi/downloads")
+    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(cache) / "spi" / "downloads"
+
+
+def _parse_line(raw: str):
+    line = raw.strip()
+    if not line or line.startswith("#") or "|" not in line:
+        return None
+    parts = [part.strip() for part in line.split("|")]
+    if len(parts) < 4:
+        return None
+    name, developer, description, url = parts[:4]
+    category = parts[4] if len(parts) > 4 and parts[4] else "other"
+    if not name or not url:
+        return None
+    if not re.match(r"^https?://", url):
+        return None
+    return {
+        "name": name,
+        "developer": developer,
+        "description": description,
+        "url": url,
+        "category": category,
+    }
+
+
+def _normalise(package) -> str:
+    return "|".join(
+        [
+            package["name"],
+            package["developer"],
+            package["description"],
+            package["url"],
+            package.get("category", "other"),
+        ]
+    )
+
+
+class SimplePackageManager:
+    def __init__(self, repo_dir=None, download_dir=None):
+        self.repo_dir = Path(repo_dir or os.environ.get("SPI_REPO_DIR", "/etc/spi/repo"))
+        self.packages_file = self.repo_dir / "packages.txt"
+        self.url_file = self.repo_dir / "repo.url"
+        self.download_dir = Path(download_dir) if download_dir else _default_download_dir()
+        self.session = self._make_session()
+
+    @staticmethod
+    def _make_session():
+        session = requests.Session()
+        session.headers.update(
+            {
+                "User-Agent": f"SPI/{VERSION} (+https://github.com/parovozvless/spiv3deb)",
+                "Accept": "application/octet-stream, text/plain, */*",
+            }
+        )
+        if Retry is not None:
+            kwargs = dict(
+                total=3,
+                connect=3,
+                read=3,
+                backoff_factor=0.5,
+                status_forcelist=(429, 500, 502, 503, 504),
+            )
+            try:
+                retry = Retry(allowed_methods=frozenset(("GET", "HEAD")), **kwargs)
+            except TypeError:  # urllib3 < 1.26
+                retry = Retry(method_whitelist=frozenset(("GET", "HEAD")), **kwargs)
+            adapter = HTTPAdapter(max_retries=retry)
+            session.mount("https://", adapter)
+            session.mount("http://", adapter)
+        return session
+
+    # ------------------------------------------------------------------
+    # Package list
+    # ------------------------------------------------------------------
+
+    def load_packages(self):
+        if not self.packages_file.exists():
+            print(
+                f"❌ Файл {self.packages_file} не найден.\n"
+                "   Выполните: sudo spi repo-update",
+                file=sys.stderr,
+            )
+            return []
+
+        try:
+            text = self.packages_file.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"❌ Не удалось прочитать {self.packages_file}: {exc}", file=sys.stderr)
+            return []
+
+        packages = []
+        for line in text.splitlines():
+            package = _parse_line(line)
+            if package:
+                packages.append(package)
+        return packages
+
+    def save_packages(self, packages):
+        try:
+            self.repo_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.packages_file.with_name(self.packages_file.name + ".new")
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("# Формат: Название|Разработчик|Описание|URL|Категория\n")
+                handle.write("# Обновлено автоматически SPM\n\n")
+                for package in packages:
+                    handle.write(_normalise(package) + "\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, self.packages_file)
+            return True
+        except OSError as exc:
+            print(f"❌ Не удалось сохранить список пакетов: {exc}", file=sys.stderr)
+            return False
+
+    def source_url(self):
+        env = os.environ.get("SPI_REPO_URL")
+        if env:
+            return env.strip()
+        if self.url_file.exists():
+            try:
+                for line in self.url_file.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        return line
+            except OSError:
+                pass
+        return DEFAULT_REPO_URL
+
+    def update_packages_list(self, url=None, save_url=False):
+        source = (url or self.source_url()).strip()
+        if not re.match(r"^https?://", source):
+            print(f"❌ Некорректный URL списка пакетов: {source}", file=sys.stderr)
+            return False
+
+        if os.geteuid() != 0 and not os.access(self.repo_dir, os.W_OK):
+            print("❌ Для обновления списка нужны права root: sudo spi repo-update", file=sys.stderr)
+            return False
+
+        print(f"Обновление списка пакетов из {source} ...", flush=True)
+        try:
+            chunks = []
+            size = 0
+            with self.session.get(source, stream=True, timeout=(15, 90)) as response:
+                response.raise_for_status()
+                for chunk in response.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > MAX_REPO_BYTES:
+                        raise ValueError("файл списка пакетов слишком большой")
+                    chunks.append(chunk)
+            text = b"".join(chunks).decode("utf-8", errors="replace")
+        except (requests.RequestException, ValueError) as exc:
+            print(f"❌ Ошибка при загрузке списка пакетов: {exc}", file=sys.stderr)
+            return False
+
+        packages = []
+        seen = set()
+        duplicates = 0
+        skipped = 0
+        for line in text.splitlines():
+            package = _parse_line(line)
+            if not package:
+                if line.strip() and not line.lstrip().startswith("#") and "|" in line:
+                    skipped += 1
+                continue
+            if package["name"] in seen:
+                duplicates += 1
+                continue
+            seen.add(package["name"])
+            packages.append(package)
+
+        if not packages:
+            print("❌ Новый список пуст или повреждён; старый файл не изменён.", file=sys.stderr)
+            return False
+
+        if not self.save_packages(packages):
+            return False
+
+        if save_url and url:
+            try:
+                self.repo_dir.mkdir(parents=True, exist_ok=True)
+                self.url_file.write_text(source + "\n", encoding="utf-8")
+                os.chmod(self.url_file, 0o644)
+            except OSError as exc:
+                print(f"⚠️  Не удалось сохранить URL источника: {exc}", file=sys.stderr)
+
+        print(f"✅ Список пакетов обновлён: {len(packages)} записей.")
+        if duplicates:
+            print(f"   Пропущено дубликатов: {duplicates}")
+        if skipped:
+            print(f"   Пропущено некорректных строк: {skipped}")
+        return True
+
+    # ------------------------------------------------------------------
+    # Display and lookup
+    # ------------------------------------------------------------------
+
+    def list_packages(self, category=None):
+        packages = self.load_packages()
+        if not packages:
+            return 1
+
+        print("\n" + "=" * 92)
+        print(f"{'📦 ПАКЕТЫ SPI ' + VERSION:^92}")
+        print("=" * 92)
+
+        shown = 0
+        for index, package in enumerate(packages, 1):
+            if category and package.get("category", "").lower() != category.lower():
+                continue
+            shown += 1
+            print(f"\n{index:3d}. {package['name']}")
+            print(f"     Разработчик: {package['developer']}")
+            print(f"     Описание:    {package['description']}")
+            print(f"     Категория:   {package.get('category', 'other')}")
+            print(f"     URL:         {package['url']}")
+            print("-" * 92)
+
+        if shown == 0:
+            print(f"Нет пакетов в категории '{category}'.")
+            return 1
+        print(f"\nПоказано: {shown} из {len(packages)}")
+        return 0
+
+    def search_packages(self, query):
+        packages = self.load_packages()
+        if not packages:
+            return 1
+
+        needle = query.lower()
+        found = []
+        for index, package in enumerate(packages, 1):
+            haystack = " ".join(
+                [package["name"], package["developer"], package["description"], package.get("category", "")]
+            ).lower()
+            if needle in haystack:
+                found.append((index, package))
+
+        if not found:
+            print(f"❌ Пакеты по запросу '{query}' не найдены")
+            return 1
+
+        print(f"\n🔍 Результаты поиска для '{query}':")
+        print("=" * 92)
+        for index, package in found:
+            print(f"\n{index:3d}. {package['name']}")
+            print(f"     Разработчик: {package['developer']}")
+            print(f"     Описание:    {package['description']}")
+            print(f"     Категория:   {package.get('category', 'other')}")
+            print(f"     URL:         {package['url']}")
+            print("-" * 92)
+        print(f"Установка по номеру: sudo spi install --spi <номер>")
+        return 0
+
+    def resolve_package(self, target, packages):
+        if target is None:
+            print("❌ Укажите имя или номер пакета", file=sys.stderr)
+            return None
+
+        if re.fullmatch(r"\d+", str(target)):
+            index = int(target)
+            if 1 <= index <= len(packages):
+                return packages[index - 1]
+            print(f"❌ Пакет с номером {index} не найден (всего {len(packages)})", file=sys.stderr)
+            return None
+
+        needle = str(target).lower()
+        exact = [package for package in packages if package["name"].lower() == needle]
+        if len(exact) == 1:
+            return exact[0]
+
+        partial = [package for package in packages if needle in package["name"].lower()]
+        if len(partial) == 1:
+            return partial[0]
+        if len(partial) > 1:
+            names = ", ".join(package["name"] for package in partial[:10])
+            print(f"❌ Несколько пакетов подходят под '{target}': {names}", file=sys.stderr)
+            return None
+
+        print(f"❌ Пакет '{target}' не найден", file=sys.stderr)
+        return None
+
+    # ------------------------------------------------------------------
+    # Download
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _is_deb(path: Path) -> bool:
+        try:
+            with open(path, "rb") as handle:
+                return handle.read(8) == DEB_MAGIC
+        except OSError:
+            return False
+
+    @staticmethod
+    def _filename_for(package) -> str:
+        base = os.path.basename(urlparse(package["url"]).path)
+        if not base.lower().endswith(".deb"):
+            base = f"{package['name']}.deb"
+        safe_name = re.sub(r"[^A-Za-z0-9._+-]", "_", package["name"])
+        if safe_name and safe_name.lower() not in base.lower():
+            base = f"{safe_name}_{base}"
+        base = re.sub(r"[^A-Za-z0-9._+-]", "_", base)
+        if not base.lower().endswith(".deb"):
+            base += ".deb"
+        if base in (".deb", "_deb"):
+            base = "package.deb"
+        return base
+
+    def download_package(self, target, force=False):
+        packages = self.load_packages()
+        if not packages:
+            return None
+
+        package = self.resolve_package(target, packages)
+        if package is None:
+            return None
+
+        try:
+            self.download_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"❌ Не удалось создать каталог загрузок {self.download_dir}: {exc}", file=sys.stderr)
+            return None
+
+        final_path = self.download_dir / self._filename_for(package)
+        if final_path.exists() and final_path.stat().st_size > 0 and self._is_deb(final_path) and not force:
+            print(f"Использую кэш: {final_path} (флаг --force — скачать заново)")
+            return final_path
+
+        part_path = final_path.with_name(final_path.name + ".part")
+        part_path.unlink(missing_ok=True)
+
+        print(f"Загрузка пакета: {package['name']}")
+        print(f"Файл: {final_path}")
+
+        try:
+            with self.session.get(package["url"], stream=True, timeout=(20, 180), allow_redirects=True) as response:
+                response.raise_for_status()
+                total = int(response.headers.get("content-length") or 0)
+                done = 0
+                last_percent = -5
+                with open(part_path, "wb") as handle:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if not chunk:
+                            continue
+                        handle.write(chunk)
+                        done += len(chunk)
+                        if total > 0:
+                            percent = int(done * 100 / total)
+                            if percent >= last_percent + 5:
+                                last_percent = percent
+                                if sys.stdout.isatty():
+                                    print(f"\rПрогресс: {percent:3d}% ({done}/{total} байт)", end="", flush=True)
+                                elif percent >= 25 and percent % 25 < 5:
+                                    print(f"  {percent}%")
+                if total and done < total and not response.headers.get("content-encoding"):
+                    raise ValueError(f"загружено {done} из {total} байт")
+            if sys.stdout.isatty():
+                print()
+
+            if not self._is_deb(part_path):
+                raise ValueError("скачанный файл не является deb-пакетом (проверьте URL)")
+
+            os.replace(part_path, final_path)
+            print(f"✅ Пакет загружен: {final_path} ({final_path.stat().st_size} байт)")
+            return final_path
+        except (requests.RequestException, OSError, ValueError) as exc:
+            part_path.unlink(missing_ok=True)
+            print(f"❌ Ошибка загрузки: {exc}", file=sys.stderr)
+            return None
+
+    # ------------------------------------------------------------------
+    # Install
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _deb_package_name(path: Path):
+        try:
+            result = subprocess.run(
+                ["dpkg-deb", "-f", str(path), "Package"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            name = result.stdout.strip()
+            return name or None
+        except OSError:
+            return None
+
+    @staticmethod
+    def _is_installed(package_name: str) -> bool:
+        try:
+            result = subprocess.run(
+                ["dpkg-query", "-W", "-f=${Status}", package_name],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return "install ok installed" in result.stdout
+        except OSError:
+            return False
+
+    def install_package(self, target, force=False):
+        if os.geteuid() != 0:
+            print(
+                "❌ Установка требует права root. Запустите: sudo spi install --spi <пакет>",
+                file=sys.stderr,
+            )
+            return 2
+
+        candidate = Path(str(target)).expanduser()
+        if candidate.is_file():
+            filepath = candidate.resolve()
+        elif str(target).lower().endswith(".deb"):
+            print(f"❌ Файл {target} не найден", file=sys.stderr)
+            return 1
+        else:
+            filepath = self.download_package(target, force=force)
+            if not filepath:
+                return 1
+
+        if not self._is_deb(filepath):
+            print(f"❌ Файл {filepath} не является корректным deb-пакетом", file=sys.stderr)
+            return 1
+
+        if not shutil.which("apt-get"):
+            print("❌ apt-get не найден; установка deb поддерживается только в Debian-подобных системах", file=sys.stderr)
+            return 1
+
+        print(f"Установка пакета: {filepath}")
+        env = os.environ.copy()
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+
+        result = subprocess.run(
+            ["apt-get", "install", "-y", str(filepath)],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if result.stdout:
+            print(result.stdout.rstrip())
+        if result.returncode == 0:
+            print("✅ Пакет успешно установлен.")
+            return 0
+
+        if result.stderr:
+            print(result.stderr.rstrip(), file=sys.stderr)
+        print("🔄 Пробую исправить зависимости...")
+        fix = subprocess.run(
+            ["apt-get", "--fix-broken", "install", "-y"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if fix.stdout:
+            print(fix.stdout.rstrip())
+        if fix.stderr:
+            print(fix.stderr.rstrip(), file=sys.stderr)
+
+        package_name = self._deb_package_name(filepath)
+        if package_name and self._is_installed(package_name):
+            print(f"✅ Пакет {package_name} установлен после исправления зависимостей.")
+            return 0
+
+        print("❌ Установка не удалась.", file=sys.stderr)
+        return 1
+
+    # ------------------------------------------------------------------
+    # Cache
+    # ------------------------------------------------------------------
+
+    def list_downloaded(self):
+        files = sorted(
+            list(self.download_dir.glob("*.deb")) + list(self.download_dir.glob("*.part")),
+            key=lambda item: item.name,
+        )
+        if not files:
+            print(f"Нет загруженных пакетов в {self.download_dir}")
+            return 0
+
+        print(f"\nЗагруженные пакеты ({self.download_dir}):")
+        print("=" * 60)
+        for index, path in enumerate(files, 1):
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = 0
+            suffix = " (незавершённая загрузка)" if path.suffix == ".part" else ""
+            print(f"{index:3d}. {path.name} ({size} байт){suffix}")
+        return 0
+
+    def cleanup_downloads(self, assume_yes=False):
+        files = list(self.download_dir.glob("*.deb")) + list(self.download_dir.glob("*.part"))
+        if not files:
+            print(f"Нет загруженных пакетов для удаления в {self.download_dir}")
+            return 0
+
+        print(f"🗑️  Будет удалено файлов: {len(files)}")
+        for path in files:
+            print(f"    {path.name}")
+
+        if not assume_yes:
+            if not sys.stdin.isatty():
+                print("❌ Запуск без терминала: используйте 'spi cleanup --yes'", file=sys.stderr)
+                return 1
+            answer = input("\nВы уверены? (y/N): ").strip().lower()
+            if answer not in ("y", "yes", "д", "да"):
+                print("Отменено.")
+                return 0
+
+        removed = 0
+        for path in files:
+            try:
+                path.unlink()
+                removed += 1
+            except OSError as exc:
+                print(f"⚠️  Не удалось удалить {path}: {exc}", file=sys.stderr)
+        print(f"✅ Удалено файлов: {removed}")
+        return 0 if removed == len(files) else 1
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="spm",
+        description=f"SPM — менеджер пакетов SPI {VERSION}",
+    )
+    parser.add_argument(
+        "words",
+        nargs="*",
+        metavar="action",
+        help="действие и цель: list|search|download|install|update|downloaded|cleanup [цель]",
+    )
+    parser.add_argument("--category", help="фильтр по категории для list")
+    parser.add_argument("--url", help="URL списка пакетов для update")
+    parser.add_argument("--yes", "-y", action="store_true", help="не задавать вопросов (cleanup)")
+    parser.add_argument("--force", "-f", action="store_true", help="скачать пакет заново, игнорируя кэш")
+    parser.add_argument("--version", action="version", version=f"SPM {VERSION}")
+    return parser
+
+
+ACTIONS = ("list", "search", "download", "install", "update", "downloaded", "cleanup")
+
+
+def main(argv=None):
+    parser = build_parser()
+    if hasattr(parser, "parse_intermixed_args"):
+        args = parser.parse_intermixed_args(argv)
+    else:  # pragma: no cover - Python < 3.7
+        args = parser.parse_args(argv)
+    manager = SimplePackageManager()
+
+    words = list(args.words)
+    if not words:
+        action, target = "list", None
+    elif len(words) == 1:
+        action, target = words[0], None
+    elif len(words) == 2:
+        action, target = words
+    else:
+        print("❌ Слишком много аргументов. Используйте: spm <действие> <цель>", file=sys.stderr)
+        return 2
+
+    if action not in ACTIONS:
+        print(f"❌ Неизвестное действие: {action}", file=sys.stderr)
+        print("Доступные действия: " + ", ".join(ACTIONS), file=sys.stderr)
+        return 2
+
+    if action == "list":
+        return manager.list_packages(args.category)
+
+    if action == "search":
+        if not target:
+            print("❌ Укажите поисковый запрос", file=sys.stderr)
+            return 2
+        return manager.search_packages(target)
+
+    if action == "download":
+        if not target:
+            print("❌ Укажите имя или номер пакета", file=sys.stderr)
+            return 2
+        return 0 if manager.download_package(target, force=args.force) else 1
+
+    if action == "install":
+        if not target:
+            print("❌ Укажите имя, номер или путь к .deb", file=sys.stderr)
+            return 2
+        return manager.install_package(target, force=args.force)
+
+    if action == "update":
+        url = args.url
+        if not url and target and re.match(r"^https?://", target):
+            url = target
+        return 0 if manager.update_packages_list(url, save_url=bool(url)) else 1
+
+    if action == "downloaded":
+        return manager.list_downloaded()
+
+    if action == "cleanup":
+        return manager.cleanup_downloads(assume_yes=args.yes)
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("\nПрервано.", file=sys.stderr)
+        sys.exit(130)
+    except PermissionError as exc:
+        print(f"❌ Недостаточно прав: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except OSError as exc:
+        print(f"❌ Ошибка ввода-вывода: {exc}", file=sys.stderr)
+        sys.exit(1)
