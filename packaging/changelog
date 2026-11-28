@@ -1,3 +1,13 @@
+spi (3.0.2) unstable; urgency=medium
+
+  * Verified the full test suite on Debian 13 (trixie): 151 checks pass.
+  * Documentation now states Debian 13 as the primary target and uses the
+    debian:trixie image for build and test instructions.
+  * Repository is public at https://github.com/runget/spi; the curated
+    package list is available over plain HTTPS from the main branch.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Sat, 28 Nov 2026 19:00:00 +0300
+
 spi (3.0.1) unstable; urgency=medium
 
   * Default repo-update and driver list URLs point to the original

@@ -4,7 +4,7 @@ Upstream-Contact: Kolyadual <kolyadual.man@gmail.com>
 Source: https://github.com/Kolyadual/spi
 Files: *
 Copyright: 2025 Kolyadual
-           2026 parovozvless (SPI v3 modifications)
+           2026 parovozvless, kirilldual0987 (SPI v3 modifications)
 License: GPL-3.0-or-later
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by

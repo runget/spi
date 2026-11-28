@@ -1,16 +1,23 @@
 # SPI v3 — System Package Installer
 
-Универсальный установщик пакетов для Debian/Ubuntu/Linux Mint/ZorinOS и Runget OS.
+Универсальный установщик пакетов для Debian 13/12, Ubuntu, Linux Mint, ZorinOS
+и Runget OS. Основная целевая система — **Debian 13 (trixie)**.
 Это форк [SPI 2.0](https://github.com/Kolyadual/spi) от Kolyadual с исправлением
 регрессий, ошибок и переработкой опасных мест.
 
-**Версия:** 3.0.1  
+**Версия:** 3.0.2  
 **Лицензия:** GNU GPL v3.0 или новее  
-**Пакет:** `spi_v3.0.1.deb` (архитектура `all`)
+**Пакет:** `spi_v3.0.2.deb` (архитектура `all`)
 
 ---
 
 ## Что нового в v3
+
+### v3.0.2
+
+- Полный набор тестов (151 проверка) подтверждён на Debian 13 (trixie).
+- Документация и инструкции по сборке переведены на `debian:trixie`.
+- Репозиторий проекта опубликован: `https://github.com/runget/spi`.
 
 ### v3.0.1
 
@@ -102,13 +109,13 @@ SPI сам установит отсутствующий бэкенд при п�
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y ./spi_v3.0.1.deb
+sudo apt-get install -y ./spi_v3.0.2.deb
 ```
 
 Если `apt-get install ./...` недоступен:
 
 ```bash
-sudo dpkg -i spi_v3.0.1.deb
+sudo dpkg -i spi_v3.0.2.deb
 sudo apt-get -f install -y
 ```
 
@@ -123,7 +130,7 @@ spi list
 ### Обновление с v2
 
 ```bash
-sudo apt-get install -y ./spi_v3.0.1.deb
+sudo apt-get install -y ./spi_v3.0.2.deb
 ```
 
 Файлы в `/etc/spi/repo/` объявлены как `conffiles`, поэтому ваш изменённый
@@ -208,8 +215,14 @@ https://github.com/Kolyadual/spi/releases/download/spi/drivers.txt
 ```
 
 Оба URL публичные, поэтому `spi repo-update` работает без авторизации.
-Собственный репозиторий проекта — `https://github.com/runget/spi`; в нём
-лежат исходники, актуальный `packages.txt` и deb-пакеты.
+
+Собственный репозиторий проекта — `https://github.com/runget/spi` (публичный).
+В нём лежат исходники, актуальный `packages.txt` и deb-пакеты. Проверенный
+список можно подключить явно:
+
+```bash
+sudo spi repo-update --url https://raw.githubusercontent.com/runget/spi/main/packages.txt
+```
 
 Чтобы использовать другой список (свой сервер или собственный форк):
 
@@ -270,23 +283,24 @@ ICON_PATH=myapp.png
 
 ## Сборка из исходников
 
-Сборка и тесты выполнялись в контейнере Debian Bookworm; хост-система не
+Основная целевая система — Debian 13 (trixie). Сборка и тесты выполнялись в
+контейнере Debian 13; набор также проходит на Debian 12. Хост-система не
 изменялась.
 
 ```bash
-podman run --rm -it -v "$PWD:/src:Z" -w /src debian:bookworm bash -lc '
+podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
   apt-get update &&
   apt-get install -y --no-install-recommends dpkg-dev gzip coreutils findutils &&
   ./build.sh
 '
 ```
 
-Результат: `spi_v3.0.1.deb` в корне проекта.
+Результат: `spi_v3.0.2.deb` в корне проекта.
 
 Полный набор проверок (shellcheck, py_compile, lintian, функциональные тесты):
 
 ```bash
-podman run --rm -it -v "$PWD:/src:Z" -w /src debian:bookworm bash -lc '
+podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
   apt-get update &&
   apt-get install -y --no-install-recommends \
     dpkg-dev gzip coreutils findutils python3 python3-requests curl \
@@ -344,7 +358,7 @@ LICENSE
 ## Лицензия и авторство
 
 SPI v2.0 и ранее: **Kolyadual** (2025), GNU GPL v3.0.  
-Изменения v3: **parovozvless** (2026).
+Изменения v3: **parovozvless**, **kirilldual0987** (2026).
 
 Это модифицированная версия; изменения перечислены в `CHANGELOG.md`.
 Полный текст лицензии — в файле `LICENSE` и

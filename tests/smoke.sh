@@ -106,7 +106,12 @@ fi
 
 echo "== Установка пакета =="
 check_rc "apt-get install ./spi_v${VERSION}.deb" 0 \
-    apt-get install -y --reinstall --no-install-recommends "$DEB"
+    apt-get install -y --reinstall --no-install-recommends \
+    -o Dpkg::Options::="--force-confnew" -o Dpkg::Options::="--force-confmiss" "$DEB"
+# A prior SPI run may have rewritten the conffiles (repo-update). Reset them to
+# the content bundled in the package so the checks below are deterministic.
+dpkg-deb --fsys-tarfile "$DEB" | tar -xO ./etc/spi/repo/packages.txt > /etc/spi/repo/packages.txt
+dpkg-deb --fsys-tarfile "$DEB" | tar -xO ./etc/spi/repo/drivers.txt > /etc/spi/repo/drivers.txt
 assert_eq "статус пакета установлен" \
     "$(dpkg-query -W -f='${Status}' spi 2>/dev/null)" "install ok installed"
 assert_eq "архитектура all" "$(dpkg-deb -f "$DEB" Architecture)" "all"
