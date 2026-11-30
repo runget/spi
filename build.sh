@@ -15,9 +15,11 @@ for tool in dpkg-deb gzip md5sum install; do
     }
 done
 
-for file in src/spi src/spm src/rdt packages.txt drivers.txt README.md \
+for file in src/spi src/spm src/rdt src/store packages.txt drivers.txt README.md \
             packaging/control packaging/postinst packaging/conffiles \
-            packaging/changelog packaging/copyright packaging/spi.1 packaging/rdt.1; do
+            packaging/changelog packaging/copyright packaging/spi.1 packaging/rdt.1 \
+            packaging/spi-store.1 packaging/spi-store.desktop \
+            packaging/icons/org.runget.spi.Store.svg; do
     [ -f "$ROOT/$file" ] || { echo "Ошибка: отсутствует $file" >&2; exit 1; }
 done
 
@@ -28,18 +30,34 @@ chmod 0755 "$STAGE"
 install -Dm755 src/spi                    "$STAGE/usr/bin/spi"
 install -Dm755 src/spm                    "$STAGE/usr/share/spi/spm"
 install -Dm755 src/rdt                    "$STAGE/usr/share/spi/rdt"
+install -Dm755 src/store                  "$STAGE/usr/share/spi/store"
+install -d -m 0755                       "$STAGE/usr/share/spi/spi_store"
+for module in src/spi_store/*.py; do
+    install -Dm644 "$module" "$STAGE/usr/share/spi/spi_store/$(basename "$module")"
+done
+install -d -m 0755                       "$STAGE/usr/share/spi/spi_store/gui"
+for module in src/spi_store/gui/*.py; do
+    install -Dm644 "$module" "$STAGE/usr/share/spi/spi_store/gui/$(basename "$module")"
+done
 ln -s ../share/spi/rdt                    "$STAGE/usr/bin/rdt"
+ln -s ../share/spi/store                  "$STAGE/usr/bin/spi-store"
 install -Dm644 packages.txt               "$STAGE/etc/spi/repo/packages.txt"
 install -Dm644 drivers.txt                "$STAGE/etc/spi/repo/drivers.txt"
 install -Dm644 README.md                  "$STAGE/usr/share/doc/spi/README.md"
 install -Dm644 packaging/copyright        "$STAGE/usr/share/doc/spi/copyright"
-install -Dm644 packaging/changelog        "$STAGE/usr/share/doc/spi/changelog"
+install -Dm644 packaging/changelog        "$STAGE/usr/share/doc/spi/changelog.Debian"
 install -Dm644 packaging/spi.1            "$STAGE/usr/share/man/man1/spi.1"
 install -Dm644 packaging/rdt.1            "$STAGE/usr/share/man/man1/rdt.1"
+install -Dm644 packaging/spi-store.1      "$STAGE/usr/share/man/man1/spi-store.1"
+install -Dm644 packaging/spi-store.desktop \
+    "$STAGE/usr/share/applications/spi-store.desktop"
+install -Dm644 packaging/icons/org.runget.spi.Store.svg \
+    "$STAGE/usr/share/icons/hicolor/scalable/apps/org.runget.spi.Store.svg"
 
-gzip -9n "$STAGE/usr/share/doc/spi/changelog"
+gzip -9n "$STAGE/usr/share/doc/spi/changelog.Debian"
 gzip -9n "$STAGE/usr/share/man/man1/spi.1"
 gzip -9n "$STAGE/usr/share/man/man1/rdt.1"
+gzip -9n "$STAGE/usr/share/man/man1/spi-store.1"
 
 install -d -m 0755 "$STAGE/DEBIAN"
 install -Dm644 packaging/conffiles        "$STAGE/DEBIAN/conffiles"

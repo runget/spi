@@ -4,7 +4,17 @@ set -e
 install -d -m 0755 /etc/spi/repo
 install -d -m 0755 /var/cache/spi/downloads
 
-chmod 0755 /usr/bin/spi /usr/share/spi/spm /usr/share/spi/rdt
+chmod 0755 /usr/bin/spi /usr/share/spi/spm /usr/share/spi/rdt /usr/share/spi/store
 chmod 0644 /etc/spi/repo/packages.txt /etc/spi/repo/drivers.txt 2>/dev/null || true
+
+# SPI Store — каталог модулей
+if [ -d /usr/share/spi/spi_store ]; then
+    chmod 0755 /usr/share/spi/spi_store
+    chmod 0644 /usr/share/spi/spi_store/*.py 2>/dev/null || true
+fi
+if [ -d /usr/share/spi/spi_store/gui ]; then
+    chmod 0755 /usr/share/spi/spi_store/gui
+    chmod 0644 /usr/share/spi/spi_store/gui/*.py 2>/dev/null || true
+fi
 
 exit 0

@@ -1,16 +1,95 @@
-# SPI v3 — System Package Installer
+# SPI v4.3.0 — PRE-RELEASE-V4
 
 Универсальный установщик пакетов для Debian 13/12, Ubuntu, Linux Mint, ZorinOS
 и Runget OS. Основная целевая система — **Debian 13 (trixie)**.
 Это форк [SPI 2.0](https://github.com/Kolyadual/spi) от Kolyadual с исправлением
 регрессий, ошибок и переработкой опасных мест.
 
-**Версия:** 3.0.4  
+**Версия:** 4.3.0~pre-release-v4-1 (метка `PRE-RELEASE-V4`)  
 **Лицензия:** GNU GPL v3.0 или новее  
-**Пакет:** `spi_v3.0.4.deb` (архитектура `all`)
+**Пакет:** `spi_v4.3.0~pre-release-v4-1.deb` (архитектура `all`)
 
 ---
 
+## Что нового в v4.3.0 (PRE-RELEASE-V4)
+
+Сборка `4.3.0~pre-release-v4-1`, метка `PRE-RELEASE-V4`. Это предрелизная сборка:
+функциональность закрыта, но интерфейс и форматы ещё могут меняться до
+стабильного выпуска.
+
+### Графический режим закрывает все функции SPI
+
+В 4.2.0 окно умело почти всё; в 4.3.0 закрыты оставшиеся операции и
+пустые состояния:
+
+| Операция | Как выполняется в окне |
+|---|---|
+| `install --spi/--apt/--flatpak/--driver` | «Установить» в панели подробностей |
+| `install --deb/--alien/--archive` | Меню → «Установить из файла…» |
+| `install --yum/--aur` | «Установить из другого дистрибутива…» — Fedora или Arch |
+| `remove --apt/--spi/--flatpak/--driver` | «Удалить» в панели подробностей |
+| `remove --archive` | Источник «Из архивов» → «Удалить» |
+| `download` | «Скачать .deb» |
+| `run` | «Запустить» либо меню → «Запустить программу…» (с аргументами) |
+| `update` | Меню → «Обновить систему» |
+| `repo-update` | Меню → «Обновить список пакетов» и кнопка в шапке |
+| `cleanup` | Меню → «Очистить кэш» и кнопка в окне загрузок |
+| `downloaded` | Меню → «Показать загруженные файлы» |
+| `drivers-list` | Источник «Драйверы» |
+| `list`, `search` | Каталог и строка поиска |
+
+Новое в 4.3.0:
+
+- **установка из другого дистрибутива** — окно предлагает Fedora (dnf) или
+  Arch (AUR): пакет ставится в контейнер, система не затрагивается;
+- **создание контейнера прямо из окна** — если контейнера нет, источник
+  показывает пустое состояние с кнопкой «Создать контейнер»;
+- **настройки** — свой адрес списка пакетов репозитория SPI;
+- **запуск программы с аргументами**;
+- **очистка кэша** из окна загруженных файлов;
+- **пустое состояние** с понятным объяснением вместо пустого экрана.
+
+### Стабильность и внешний вид
+
+- Устранены ошибки раскладки GTK: окно запускается без предупреждений
+  в журнале, панели занимают пропорциональную долю окна.
+- Раздел «Журнал» перенесён в боковую панель — в шапке остались поиск,
+  обновление каталога и главное меню.
+- Подписи и счётчики в сайдбаре больше не сжимаются при узком окне.
+
+### Терминальный режим
+
+`spi store tui` — прежний полноэкранный curses, `spi store tui --text` — меню.
+Оба работают с тем же набором команд.
+
+### Режимы запуска
+
+```bash
+spi store                       # графический режим (GTK 3)
+spi store tui                   # терминальный режим (curses)
+spi store tui --text            # текстовое меню
+spi store list                  # каталог таблицей
+spi store list --category games
+spi store search chrome         # поиск
+spi store json --source spi     # каталог в JSON для скриптов
+spi store update                # обновить список пакетов репозитория
+spi-store                       # отдельная команда (то же самое)
+```
+
+---
+### Что нового в v4.0.0
+
+Первый выпуск ветки 4 добавил сам SPI Store в терминальном виде:
+
+- единый каталог из репозитория SPI, APT, Flatpak и наборов драйверов;
+- установка, удаление, загрузка .deb, обновление списка и системы,
+  очистка кэша;
+- журнал операций и точный учёт установленного состояния;
+- неинтерактивные режимы `--list`, `--json`, `--search`, `--category`;
+- подкоманда `spi store`, симлинк `/usr/bin/spi-store`, man-страница
+  `spi-store(1)`.
+
+---
 ## Что нового в v3
 
 ### v3.0.4
@@ -110,8 +189,12 @@
 
 - `python3` (3.8+)
 - `python3-requests`
+- `python3-gi` и `gir1.2-gtk-3.0` — графический режим SPI Store
 - `curl`
 - `ca-certificates`
+
+Модуль `curses` для терминального режима входит в стандартную библиотеку
+Python. Если GTK недоступен, магазин работает в терминальном режиме.
 
 Опциональные бэкенды (`Suggests`, нужны только для соответствующих команд):
 
@@ -128,13 +211,13 @@ SPI сам установит отсутствующий бэкенд при п�
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y ./spi_v3.0.4.deb
+sudo apt-get install -y ./spi_v4.3.0~pre-release-v4-1.deb
 ```
 
 Если `apt-get install ./...` недоступен:
 
 ```bash
-sudo dpkg -i spi_v3.0.4.deb
+sudo dpkg -i spi_v4.3.0~pre-release-v4-1.deb
 sudo apt-get -f install -y
 ```
 
@@ -144,12 +227,13 @@ sudo apt-get -f install -y
 spi version
 spi help
 spi list
+spi store
 ```
 
 ### Обновление с v2
 
 ```bash
-sudo apt-get install -y ./spi_v3.0.4.deb
+sudo apt-get install -y ./spi_v4.3.0~pre-release-v4-1.deb
 ```
 
 Файлы в `/etc/spi/repo/` объявлены как `conffiles`, поэтому ваш изменённый
@@ -199,6 +283,11 @@ spi drivers-list
 sudo spi install --driver nvidia
 rdt list
 sudo rdt install nvidia
+
+# Магазин приложений
+spi store                    # графический режим (GTK 3)
+spi store tui                # терминальный режим
+spi store list --category games
 
 # Архивы
 sudo spi install --archive myapp.tar.xz
@@ -335,7 +424,7 @@ podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
 '
 ```
 
-Результат: `spi_v3.0.4.deb` в корне проекта.
+Результат: `spi_v4.3.0~pre-release-v4-1.deb` в корне проекта.
 
 Полный набор проверок (shellcheck, py_compile, lintian, функциональные тесты):
 
@@ -344,10 +433,14 @@ podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
   apt-get update &&
   apt-get install -y --no-install-recommends \
     dpkg-dev gzip coreutils findutils python3 python3-requests curl \
-    ca-certificates shellcheck lintian sudo tar xz-utils &&
+    ca-certificates python3-gi gir1.2-gtk-3.0 xvfb \
+    shellcheck lintian sudo tar xz-utils &&
   ./tests/smoke.sh
 '
 ```
+
+Набор: **251 проверка**, включая shellcheck, py_compile, lintian и запуск
+графического режима под Xvfb. Все проверки проходят на Debian 13.
 
 Контейнер после сборки удаляется; на хосте остаются только исходники и
 собранный deb.
@@ -360,9 +453,15 @@ podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
 src/spi              основной CLI
 src/spm              менеджер репозитория и загрузчик deb
 src/rdt              менеджер драйверов
+src/store            точка входа SPI Store
+src/spi_store/       ядро магазина (каталог, источники, операции, интерфейсы)
+src/spi_store/gui/   графический режим (GTK 3): окно, иконки, операции
 packages.txt         список пакетов SPI
 drivers.txt          список драйверов
-packaging/           control, postinst, conffiles, changelog, copyright, man (spi.1, rdt.1)
+packaging/           control, postinst, conffiles, changelog, copyright, man (spi.1, rdt.1, spi-store.1)
+packaging/icons/     иконка приложения для графического режима
+docs/screenshots/    снимки окна магазина
+index.html           страница сборки со снимками
 build.sh             сборка deb
 tests/smoke.sh       функциональные тесты в контейнере
 README.md
@@ -398,7 +497,8 @@ LICENSE
 ## Лицензия и авторство
 
 SPI v2.0 и ранее: **Kolyadual** (2025), GNU GPL v3.0.  
-Изменения v3: **parovozvless**, **kirilldual0987** (2026).
+Изменения v3: **parovozvless**, **kirilldual0987** (2026).  
+Изменения v4 (pre-release-v4): **kirilldual0987** (2026).
 
 Это модифицированная версия; изменения перечислены в `CHANGELOG.md`.
 Полный текст лицензии — в файле `LICENSE` и

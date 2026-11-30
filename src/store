@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""SPI Store — магазин приложений SPI для терминала.
+
+Точка входа полноэкранного режима (curses) и запасного текстового режима.
+Устанавливается в /usr/share/spi/store, доступен как /usr/bin/spi-store
+и как подкоманда `spi store`.
+
+Version 4.3.0~pre-release-v4-1. Часть SPI, GPL-3.0-or-later.
+"""
+
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(os.path.realpath(__file__)))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+try:
+    from spi_store.cli import main
+except ImportError as exc:  # pragma: no cover - повреждённая установка
+    sys.stderr.write("[!] Не удалось загрузить модули SPI Store: %s\n" % exc)
+    sys.stderr.write("    Проверьте наличие каталога %s\n" % os.path.join(_HERE, "spi_store"))
+    sys.exit(1)
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.stderr.write("\nПрервано.\n")
+        sys.exit(130)
+    except BrokenPipeError:
+        sys.exit(0)

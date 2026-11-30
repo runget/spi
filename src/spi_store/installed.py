@@ -1,0 +1,234 @@
+"""Определение установленного состояния приложений.
+
+Используются dpkg (система), flatpak (профиль пользователя и системы) и
+локальный файл состояния, куда записывается точное имя deb-пакета после
+установки через SPI Store. Эвристики сопоставления применяются только как
+запасной вариант и всегда проверяются по списку установленных пакетов.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Dict, List, Optional
+
+from .model import App, SOURCE_APT, SOURCE_DRIVERS, SOURCE_FLATPAK, SOURCE_SPI
+from .sources import flatpak_available, flatpak_installed_ids
+from .util import has_command, norm_key, run_capture
+
+STATE_DIR = os.environ.get(
+    "SPI_STORE_STATE_DIR",
+    os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "spi-store"),
+)
+RESOLVED_FILE = os.path.join(STATE_DIR, "resolved.json")
+
+#: Известные соответствия «имя в списке SPI» -> «имя deb-пакета».
+#: Используются первыми, до эвристик, чтобы не спутать пакеты.
+KNOWN_PACKAGES = {
+    "chrome": ("google-chrome-stable", "google-chrome-beta", "google-chrome-unstable"),
+    "vs-code": ("code",),
+    "cursor-ai": ("cursor",),
+    "discord": ("discord", "discord-canary"),
+    "teamviewer": ("teamviewer",),
+    "dropbox": ("dropbox", "dropbox-nvidia"),
+    "docker-desktop": ("docker-desktop", "docker-desktop-installer"),
+    "lutris": ("lutris",),
+    "portproton": ("portproton",),
+    "pegasus-fe": ("pegasus-fe",),
+    "grub-customizer": ("grub-customizer",),
+    "p7zip": ("p7zip-full", "p7zip"),
+    "appimagepool": ("appimagepool",),
+    "xemu": ("xemu",),
+    "baldi": ("baldi",),
+    "andryemu-android4": ("andryemu", "andryemu-android4"),
+}
+
+#: Каталоги, в которых ищутся исполняемые файлы приложения.
+BINARY_DIRECTORIES = ("/usr/bin", "/usr/local/bin", "/opt")
+
+
+def words_of(text: str) -> List[str]:
+    """Делит имя на слова по небуквенно-цифровым разделителям."""
+    result: List[str] = []
+    current: List[str] = []
+    for char in text or "":
+        if char.isalnum():
+            current.append(char.lower())
+        else:
+            if current:
+                result.append("".join(current))
+                current = []
+    if current:
+        result.append("".join(current))
+    return result
+
+
+def contains_words(haystack: List[str], needle: List[str]) -> bool:
+    """Ищет needle как непрерывную последовательность слов в haystack."""
+    if not needle or not haystack:
+        return False
+    if len(needle) > len(haystack):
+        return False
+    for start in range(len(haystack) - len(needle) + 1):
+        if haystack[start:start + len(needle)] == needle:
+            return True
+    return False
+
+
+class InstalledIndex:
+    """Снимок установленного состояния системы."""
+
+    def __init__(self) -> None:
+        self.dpkg: Dict[str, str] = {}
+        self.flatpak: Dict[str, str] = {}
+        self.resolved: Dict[str, str] = {}
+        self.loaded = False
+
+    # -- загрузка ---------------------------------------------------------
+
+    @classmethod
+    def load(cls) -> "InstalledIndex":
+        index = cls()
+        index.refresh()
+        return index
+
+    def refresh(self) -> None:
+        self._load_dpkg()
+        self._load_flatpak()
+        self._load_resolved()
+        self.loaded = True
+
+    def _load_dpkg(self) -> None:
+        self.dpkg = {}
+        if not has_command("dpkg-query"):
+            return
+        code, output = run_capture(
+            ["dpkg-query", "-W", "-f=${Package}\\t${db:Status-Abbrev}\\n"],
+            timeout=60,
+        )
+        if code != 0:
+            return
+        for line in output.splitlines():
+            if not line.strip():
+                continue
+            parts = line.split("\t")
+            if len(parts) < 2:
+                continue
+            name = parts[0].strip()
+            status = parts[1].strip()
+            if not name:
+                continue
+            self.dpkg[name] = status
+
+    def _load_flatpak(self) -> None:
+        self.flatpak = {}
+        if not flatpak_available():
+            return
+        for identifier in flatpak_installed_ids():
+            self.flatpak[identifier] = "ii"
+
+    def _load_resolved(self) -> None:
+        self.resolved = {}
+        try:
+            with open(RESOLVED_FILE, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return
+        if isinstance(data, dict):
+            for key, value in data.items():
+                if isinstance(key, str) and isinstance(value, str):
+                    self.resolved[key] = value
+
+    def save_resolved(self) -> None:
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            tmp = RESOLVED_FILE + ".new"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(self.resolved, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            os.replace(tmp, RESOLVED_FILE)
+        except OSError:
+            pass
+
+    # -- проверка ---------------------------------------------------------
+
+    def is_installed(self, app: App) -> bool:
+        if app.source == SOURCE_APT:
+            return self.dpkg.get(app.identifier, "") == "ii"
+        if app.source == SOURCE_FLATPAK:
+            return app.identifier in self.flatpak
+        if app.source == SOURCE_DRIVERS:
+            packages = app.packages
+            if not packages:
+                return False
+            return all(self.dpkg.get(name, "") == "ii" for name in packages)
+        if app.source == SOURCE_SPI:
+            if self.candidates_for(app):
+                return True
+            return self.binary_present(app)
+        return False
+
+    def candidates_for(self, app: App) -> List[str]:
+        """Список установленных deb-пакетов, соответствующих приложению."""
+        if app.source == SOURCE_APT:
+            return [app.identifier] if self.dpkg.get(app.identifier) == "ii" else []
+        if app.source == SOURCE_FLATPAK:
+            return [app.identifier] if app.identifier in self.flatpak else []
+        if app.source == SOURCE_DRIVERS:
+            return [name for name in app.packages if self.dpkg.get(name) == "ii"]
+
+        resolved = self.resolved.get(app.key)
+        if resolved and self.dpkg.get(resolved) == "ii":
+            return [resolved]
+
+        installed = [name for name, status in self.dpkg.items() if status == "ii"]
+        if not installed:
+            return []
+
+        known = KNOWN_PACKAGES.get(app.name.lower())
+        if known:
+            matched = [name for name in known if self.dpkg.get(name) == "ii"]
+            if matched:
+                return matched
+
+        wanted = norm_key(app.name)
+        if not wanted:
+            return []
+
+        exact = [name for name in installed if norm_key(name) == wanted]
+        if exact:
+            return sorted(exact)
+
+        needle = words_of(app.name)
+        matched = [name for name in installed if contains_words(words_of(name), needle)]
+        if matched:
+            return sorted(matched, key=len)[:3]
+
+        return []
+
+    def binary_present(self, app: App) -> bool:
+        """Проверяет наличие исполняемого файла приложения в системе."""
+        names = {app.name.lower(), app.identifier.lower()}
+        for name in list(names):
+            names.add(name.replace("-", ""))
+        for directory in BINARY_DIRECTORIES:
+            if not os.path.isdir(directory):
+                continue
+            try:
+                entries = os.listdir(directory)
+            except OSError:
+                continue
+            for entry in entries:
+                lowered = entry.lower()
+                if lowered in names:
+                    return True
+        return False
+
+    def record(self, app: App, package_name: str) -> None:
+        """Запоминает точное имя установленного пакета."""
+        if not package_name:
+            return
+        self.resolved[app.key] = package_name
+        self.dpkg.setdefault(package_name, "ii")
+        self.save_resolved()
+
+

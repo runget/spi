@@ -65,6 +65,18 @@ assert_file() {
     if [ -f "$path" ]; then ok "$desc"; else fail "$desc (нет файла $path)"; fi
 }
 
+assert_file_contains() {
+    local desc="$1" needle="$2" path="$3"
+    if [ ! -f "$path" ]; then
+        fail "$desc (нет файла $path)"
+    elif grep -Fq -- "$needle" "$path"; then
+        ok "$desc"
+    else
+        fail "$desc (не найдено '$needle' в $path)"
+        sed -n '1,12p' "$path" 2>/dev/null | sed 's/^/       /'
+    fi
+}
+
 assert_no_file() {
     local desc="$1" path="$2"
     if [ ! -e "$path" ]; then ok "$desc"; else fail "$desc (файл существует: $path)"; fi
@@ -121,8 +133,8 @@ assert_eq "права /usr/share/spi/spm" "$(stat -c %a /usr/share/spi/spm)" "75
 dpkg-deb -e "$DEB" "$WORK/ctrl"
 assert_file "conffiles извлечён" "$WORK/ctrl/conffiles"
 assert_file "md5sums извлечён" "$WORK/ctrl/md5sums"
-gzip -t /usr/share/doc/spi/changelog.gz
-ok "changelog.gz корректен"
+gzip -t /usr/share/doc/spi/changelog.Debian.gz
+ok "changelog.Debian.gz корректен"
 gzip -t /usr/share/man/man1/spi.1.gz
 ok "man-страница корректна"
 gzip -t /usr/share/man/man1/rdt.1.gz
@@ -275,6 +287,130 @@ assert_contains "подсказка --yes" "--yes"
 check_rc "spi cleanup --yes" 0 env SPI_DOWNLOAD_DIR="$DL" spi cleanup --yes
 assert_no_file "кэш очищен" "$GOOD_DEB"
 
+echo "== SPI Store =="
+STORE_STATE="$WORK/store-state"
+mkdir -p "$STORE_STATE"
+STORE_ENV="SPI_REPO_DIR=$REPO SPI_DOWNLOAD_DIR=$DL SPI_STORE_STATE_DIR=$STORE_STATE"
+
+check_rc "spi store --help" 0 spi store --help
+assert_contains "справка магазина" "SPI Store"
+assert_contains "справка упоминает графический режим" "графический"
+check_rc "spi store tui --help" 0 spi store tui --help
+check_rc "spi store list" 0 env $STORE_ENV spi store list --source spi --no-apt --no-flatpak
+assert_contains "подкоманда list работает" "good"
+check_rc "spi store json" 0 env $STORE_ENV spi store json --source spi --no-apt --no-flatpak
+assert_contains "подкоманда json работает" "\"name\""
+check_rc "spi store search" 0 env $STORE_ENV spi store search good --source spi --no-apt --no-flatpak
+assert_contains "подкоманда search работает" "good"
+check_rc "без дисплея магазин объясняет fallback" 1 env $STORE_ENV spi store
+assert_contains "подсказка про tui" "spi store tui"
+assert_file "desktop-файл магазина установлен" "/usr/share/applications/spi-store.desktop"
+assert_file "иконка приложения установлена" "/usr/share/icons/hicolor/scalable/apps/org.runget.spi.Store.svg"
+if command -v desktop-file-validate >/dev/null 2>&1; then
+    check_rc "desktop-файл валиден" 0 desktop-file-validate /usr/share/applications/spi-store.desktop
+else
+    echo "  skip проверка desktop-файла (нет desktop-file-validate)"
+fi
+check_rc "графический модуль импортируется" 0 python3 -c \
+    "import sys; sys.path.insert(0, '/usr/share/spi'); import spi_store.gui.window"
+check_rc "GUI покрывает установку из других дистрибутивов" 0 python3 -c "
+import sys
+sys.path.insert(0, '/usr/share/spi')
+from spi_store.gui import commands
+op = commands.container_install('yum', 'htop')
+assert op.argv[-2:] == ['--yum', 'htop'], op.argv
+op = commands.container_install('aur', 'yay')
+assert op.argv[-2:] == ['--aur', 'yay'], op.argv
+assert commands.container_create('yum') is not None
+assert commands.container_create('aur') is not None
+assert commands.container_search('aur', 'x') is not None
+"
+check_rc "GUI умеет настройки и запуск с аргументами" 0 python3 -c "
+import sys
+sys.path.insert(0, '/usr/share/spi')
+from spi_store.gui import commands
+op = commands.set_repo_url('https://example.org/packages.txt')
+assert op is not None and 'repo-update' in op.argv
+assert commands.run_program('x', ['--flag']).argv[-1] == '--flag'
+assert commands.downloaded_files() is not None
+"
+check_rc "GUI покрывает все операции SPI" 0 python3 -c "
+import sys
+sys.path.insert(0, '/usr/share/spi')
+from spi_store.gui import commands
+from spi_store.model import App
+need = []
+for flag in ('--deb', '--alien', '--archive', '--yum', '--aur', '--flatpak', '--driver', '--apt'):
+    if flag not in open('/usr/share/spi/spi_store/gui/commands.py').read():
+        need.append(flag)
+assert not need, 'нет операций: ' + ','.join(need)
+ops = [commands.install_app(App(name='x', source='apt', identifier='x')),
+       commands.remove_app(App(name='x', source='apt', identifier='x')),
+       commands.download_app(App(name='x', source='spi', identifier='x')),
+       commands.update_repo(), commands.update_system(),
+       commands.cleanup_cache(), commands.run_program('x'),
+       commands.remove_archive_app('x'), commands.install_driver('nvidia')]
+assert all(op.argv for op in ops)
+assert commands.install_local_file('/tmp/a.deb') is not None
+assert commands.install_local_file('/tmp/a.rpm') is not None
+assert commands.install_local_file('/tmp/a.tar.gz') is not None
+assert commands.install_local_file('/tmp/a.txt') is None
+"
+check_rc "модуль иконок импортируется" 0 python3 -c \
+    "import sys; sys.path.insert(0, '/usr/share/spi'); import spi_store.gui.icons"
+check_rc "spi store --version" 0 spi store --version
+assert_contains "версия магазина" "${VERSION}"
+assert_contains "метка сборки магазина" "pre-release-v4"
+check_rc "spi-store доступен в PATH" 0 spi-store --version
+assert_eq "spi-store — симлинк на /usr/share/spi/store" \
+    "$(readlink -f /usr/bin/spi-store)" "/usr/share/spi/store"
+assert_file "точка входа магазина установлена" "/usr/share/spi/store"
+assert_file "модули магазина установлены" "/usr/share/spi/spi_store/cli.py"
+assert_file "man-страница магазина" "/usr/share/man/man1/spi-store.1.gz"
+
+check_rc "spi store --list" 0 env $STORE_ENV spi store --list --source spi --no-apt --no-flatpak
+assert_contains "каталог содержит good" "good"
+check_rc "spi store --list --category" 0 env $STORE_ENV spi store --list --source spi --category test --no-apt --no-flatpak
+assert_contains "фильтр по категории работает" "good"
+check_rc "spi store --search" 0 env $STORE_ENV spi store --search good --source spi --no-apt --no-flatpak
+assert_contains "поиск в магазине нашёл пакет" "good"
+check_rc "spi store --json" 0 env $STORE_ENV spi store --json --source spi --no-apt --no-flatpak
+assert_contains "json содержит имя пакета" "\"name\": \"good\""
+check_rc "spi store --json валиден" 0 env $STORE_ENV sh -c \
+    "spi store --json --source spi --no-apt --no-flatpak | python3 -c 'import json,sys; json.load(sys.stdin)'"
+check_rc "spi store без TTY завершается" 0 bash -c \
+    "printf '1\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим показывает меню" "Главное меню"
+assert_contains "текстовый режим показывает каталог" "good"
+check_rc "spi store tui --text форсирует текст" 0 bash -c \
+    "printf '0\n' | env $STORE_ENV spi store tui --text --source spi --no-apt --no-flatpak"
+assert_contains "tui --text показывает меню" "Главное меню"
+
+if command -v xvfb-run >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+    timeout 25 xvfb-run -a python3 /usr/share/spi/store --no-apt --no-flatpak >"$WORK/gui.log" 2>&1
+    if grep -q "Traceback" "$WORK/gui.log"; then
+        fail "графический режим падает под Xvfb"
+        sed -n '1,15p' "$WORK/gui.log" | sed 's/^/       /'
+    else
+        ok "графический режим запускается под Xvfb"
+    fi
+else
+    echo "  skip графический режим (нет xvfb-run)"
+fi
+
+echo "== Установка через SPI Store =="
+printf '1\n2\n1\nд\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak >"$WORK/store.log" 2>&1
+assert_file_contains "магазин сообщил об установке" "установлен" "$WORK/store.log"
+check_rc "пакет spi-test установлен магазином" 0 dpkg-query -W -f='${Status}' spi-test
+assert_file "файл состояния создан" "$STORE_STATE/resolved.json"
+assert_file_contains "в файле состояния имя пакета" "spi-test" "$STORE_STATE/resolved.json"
+check_rc "каталог показывает установленным" 0 env $STORE_ENV spi store --list --source spi --installed --no-apt --no-flatpak
+assert_contains "установленный пакет в списке" "good"
+
+echo "== Удаление через SPI Store =="
+printf '1\n2\n1\nд\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak >"$WORK/store-remove.log" 2>&1
+check_rc "пакет spi-test удалён магазином" 1 dpkg-query -W -f='${Status}' spi-test
+
 echo "== Архивные пакеты =="
 APP="$WORK/app"
 mkdir -p "$APP/bin"
@@ -336,6 +472,27 @@ mkdir -p "$NOINIT/bin"
 printf '#!/bin/sh\n' >"$NOINIT/bin/x"
 tar -czf "$WORK/noinit.tar.gz" -C "$NOINIT" .
 check_rc "архив без init.conf отклонён" 1 spi install --archive "$WORK/noinit.tar.gz"
+
+SYM="$WORK/symlinkapp"
+mkdir -p "$SYM/bin"
+printf 'APP_NAME=symlinkapp\nBIN_PATH=bin/x\n' >"$SYM/init.conf"
+printf '#!/bin/sh\necho safe\n' >"$SYM/bin/x"
+ln -s /etc/passwd "$SYM/bin/absolute-escape"
+tar -czf "$WORK/symlinkapp.tar.gz" -C "$SYM" .
+check_rc "абсолютная ссылка в архиве отклонена" 1 spi install --archive "$WORK/symlinkapp.tar.gz"
+assert_contains "сообщение об абсолютной ссылке" "абсолютную символическую ссылку"
+assert_no_file "приложение с абсолютной ссылкой не установлено" "/opt/symlinkapp"
+
+SYM2="$WORK/symlinkapp2"
+mkdir -p "$SYM2/bin"
+printf 'APP_NAME=symlinkapp2\nBIN_PATH=bin/x\n' >"$SYM2/init.conf"
+printf '#!/bin/sh\necho safe\n' >"$SYM2/bin/x"
+ln -s ../../../../../../etc/passwd "$SYM2/bin/relative-escape"
+tar -czf "$WORK/symlinkapp2.tar.gz" -C "$SYM2" .
+check_rc "относительная ссылка за пределы архива отклонена" 1 \
+    spi install --archive "$WORK/symlinkapp2.tar.gz"
+assert_contains "сообщение о выходе за пределы" "выходит за пределы архива"
+assert_no_file "приложение с относительной ссылкой не установлено" "/opt/symlinkapp2"
 
 echo "== Драйверы =="
 printf 'test:coreutils\n' >"$WORK/drivers.txt"
@@ -416,6 +573,13 @@ check_rc "fake yum remove" 0 env PATH="$FAKE:$PATH" spi remove --yum testpkg
 assert_log_contains "dnf remove вызван" "dnf remove -y -- testpkg"
 check_rc "fake aur remove" 0 env PATH="$FAKE:$PATH" spi remove --aur testpkg
 assert_log_contains "yay -R вызван" "yay -R --noconfirm testpkg"
+: >"$FAKE_LOG"
+check_rc "fake multi remove apt" 0 env PATH="$FAKE:$PATH" spi remove --apt pkg-one pkg-two
+assert_log_contains "apt-get remove получил оба пакета" "apt-get remove -y -- pkg-one pkg-two"
+check_rc "fake multi remove spi alias" 0 env PATH="$FAKE:$PATH" spi remove --spi pkg-three pkg-four
+assert_log_contains "alias --spi удаляет несколько пакетов" "apt-get remove -y -- pkg-three pkg-four"
+check_rc "fake multi remove deb alias" 0 env PATH="$FAKE:$PATH" spi remove --deb pkg-five pkg-six
+assert_log_contains "alias --deb удаляет несколько пакетов" "apt-get remove -y -- pkg-five pkg-six"
 check_rc "fake run из контейнера" 0 env PATH="$FAKE:$PATH" spi run testpkg
 check_rc "fake flatpak install" 0 env PATH="$FAKE:$PATH" spi install --flatpak org.test.App
 assert_log_contains "flatpak install вызван" "flatpak install --system -y flathub org.test.App"
@@ -507,21 +671,63 @@ PY
     fi
 }
 
+echo "== Регрессионные проверки =="
+for regression in repo-url cleanup-no-shell archive-catalogue catalog-stats \
+    flatpak-parsing flatpak-updates downloaded-path flatpak-scope error-handling; do
+    check_rc "regression: $regression" 0 python3 tests/regressions.py "$regression"
+done
+
 echo "== Статические проверки =="
 for script in src/spi src/rdt build.sh tests/smoke.sh; do
     check_rc "bash -n $script" 0 bash -n "$script"
 done
 check_rc "py_compile src/spm" 0 python3 -m py_compile src/spm
+check_rc "py_compile src/store" 0 python3 -m py_compile src/store
+check_rc "py_compile модулей магазина" 0 python3 -m py_compile src/spi_store/*.py
+check_rc "py_compile графических модулей" 0 python3 -m py_compile src/spi_store/gui/*.py
+check_rc "py_compile регрессионных тестов" 0 python3 -m py_compile tests/regressions.py
+check_rc "графическая карта команд импортируется" 0 python3 -c \
+    "import sys; sys.path.insert(0, '/usr/share/spi'); import spi_store.gui.commands"
+check_rc "расширенный каталог импортируется" 0 python3 -c \
+    "import sys; sys.path.insert(0, '/usr/share/spi'); import spi_store.gui.catalogue"
+check_rc "модуль окна импортируется" 0 python3 -c \
+    "import sys; sys.path.insert(0, '/usr/share/spi'); import spi_store.gui.main"
+check_rc "магазин импортируется" 0 python3 -c \
+    "import sys; sys.path.insert(0, 'src'); import spi_store.cli"
 assert_no_emoji "нет эмодзи в исходниках и документации" \
-    src/spi src/spm src/rdt README.md CHANGELOG.md packages.txt drivers.txt \
-    build.sh tests/smoke.sh packaging/control packaging/changelog \
-    packaging/copyright packaging/spi.1 packaging/rdt.1
+    src/spi src/spm src/rdt src/store src/spi_store/__init__.py \
+    src/spi_store/model.py src/spi_store/sources.py src/spi_store/installed.py \
+    src/spi_store/actions.py src/spi_store/ui_curses.py src/spi_store/ui_text.py \
+    src/spi_store/cli.py src/spi_store/util.py src/spi_store/gui/__init__.py \
+    src/spi_store/gui/window.py src/spi_store/gui/widgets.py src/spi_store/gui/icons.py \
+    src/spi_store/gui/commands.py src/spi_store/gui/catalogue.py \
+    src/spi_store/gui/ops.py src/spi_store/gui/main.py \
+    src/spi_store/gui/commands.py src/spi_store/gui/catalogue.py \
+    README.md CHANGELOG.md packages.txt drivers.txt \
+    build.sh tests/smoke.sh tests/regressions.py packaging/control packaging/changelog \
+    packaging/copyright packaging/spi.1 packaging/rdt.1 packaging/spi-store.1 \
+    packaging/spi-store.desktop
 assert_markers_documented "все маркеры вывода описаны в spi help" \
-    src/spi src/spm src/rdt
+    src/spi src/spm src/rdt src/store src/spi_store/ui_curses.py \
+    src/spi_store/ui_text.py src/spi_store/cli.py src/spi_store/actions.py \
+    src/spi_store/gui/window.py src/spi_store/gui/widgets.py src/spi_store/gui/icons.py \
+    src/spi_store/gui/commands.py src/spi_store/gui/catalogue.py
 check_rc "man-страница описывает маркеры" 0 \
     grep -q 'OUTPUT MARKERS' packaging/spi.1
 check_rc "README описывает маркеры" 0 \
     grep -q 'Обозначения в выводе' README.md
+check_rc "README описывает магазин" 0 \
+    grep -q 'SPI Store' README.md
+check_rc "man-страница магазина существует" 0 \
+    grep -q 'SPI-STORE' packaging/spi-store.1
+check_rc "spi help упоминает магазин" 0 \
+    grep -q 'spi store' src/spi
+check_rc "список пакетов не перезаписан обновлением" 0 sh -c \
+    "! grep -q 'Обновлено автоматически SPM' packages.txt"
+check_rc "версия пакета — pre-release-v4" 0 \
+    grep -q '4.3.0~pre-release-v4-1' packaging/control
+check_rc "в control есть GTK-зависимости" 0 \
+    grep -q 'gir1.2-gtk-3.0' packaging/control
 check_rc "repo-update по умолчанию — upstream Kolyadual" 0 \
     grep -q 'Kolyadual/spi/releases/download/spi/packages.txt' src/spm
 check_rc "drivers по умолчанию — upstream Kolyadual" 0 \

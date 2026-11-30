@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # SPI - System Package Installer
-# Version 3.0.4 (fork of SPI 2.0 by Kolyadual)
+# Version 4.3.0~pre-release-v4-1 (fork of SPI 2.0 by Kolyadual)
 # License: GPL-3.0-or-later
 
 set -o pipefail
 
-VERSION="3.0.4"
+VERSION="4.3.0~pre-release-v4-1"
 SPI_LIBDIR="${SPI_LIBDIR:-/usr/share/spi}"
 SPM="${SPI_LIBDIR}/spm"
 RDT="${SPI_LIBDIR}/rdt"
+STORE="${SPI_LIBDIR}/store"
 
 if [ -t 1 ]; then
     RED=$'\033[1;31m'
@@ -193,12 +194,17 @@ install_spi_package() {
 }
 
 install_alien() {
-    local file="$1"
+    local file="$1" work
     require_root
     [ -f "$file" ] || die "файл не найден: $file"
+    file="$(realpath -- "$file")" || die "не удалось определить путь к $file"
     ensure_alien
     info "[Alien] Установка $file..."
-    alien -i "$file" || die "alien не смог установить $file"
+    work="$(mktemp -d)" || die "не удалось создать временный каталог"
+    TEMP_DIRS+=("$work")
+    # alien создаёт промежуточный .deb в текущем каталоге, поэтому работаем
+    # во временном каталоге, а не в домашнем каталоге root.
+    ( cd "$work" && alien -i "$file" ) || die "alien не смог установить $file"
 }
 
 install_yum() {
@@ -296,7 +302,7 @@ validate_relative_path() {
 
 install_archive() {
     local archive="$1"
-    local temp_dir conf base app_dir
+    local temp_dir conf base app_dir staging
     local -a found
 
     require_root
@@ -312,6 +318,22 @@ install_archive() {
     if find "$temp_dir" \( -type b -o -type c -o -type p -o -type s \) -print -quit 2>/dev/null | grep -q .; then
         die "архив содержит device/fifo/socket-файлы; установка отклонена"
     fi
+
+    # Символические ссылки не должны выходить за пределы распакованного архива:
+    # иначе chmod/install от root могли бы затронуть произвольный файл системы.
+    while IFS= read -r -d '' link; do
+        local link_target link_real
+        link_target="$(readlink -- "$link")" || die "не удалось прочитать ссылку $link"
+        case "$link_target" in
+            /*) die "архив содержит абсолютную символическую ссылку; установка отклонена" ;;
+        esac
+        link_real="$(realpath -m -- "$(dirname "$link")/$link_target" 2>/dev/null)" \
+            || die "не удалось проверить символическую ссылку в архиве"
+        case "$link_real" in
+            "$temp_dir"/*) ;;
+            *) die "символическая ссылка выходит за пределы архива; установка отклонена" ;;
+        esac
+    done < <(find "$temp_dir" -type l -print0 2>/dev/null)
 
     if [ -f "$temp_dir/init.conf" ]; then
         conf="$temp_dir/init.conf"
@@ -333,6 +355,9 @@ install_archive() {
     if [ -n "$DESKTOP_FILE" ]; then
         validate_relative_path "$DESKTOP_FILE" "DESKTOP_FILE"
     fi
+    if [ -n "$ICON_PATH" ]; then
+        validate_relative_path "$ICON_PATH" "ICON_PATH"
+    fi
 
     [ -f "$base/$BIN_PATH" ] || die "BIN_PATH указывает на несуществующий файл: $BIN_PATH"
     if [ -n "$DESKTOP_FILE" ] && [ ! -f "$base/$DESKTOP_FILE" ]; then
@@ -345,10 +370,16 @@ install_archive() {
     fi
 
     info "[Archive] Установка $APP_NAME в $app_dir..."
-    mkdir -p "$app_dir" || die "не удалось создать $app_dir"
-    cp -a "$base"/. "$app_dir"/ || die "не удалось скопировать файлы приложения"
-    find "$app_dir" -type f -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
-    chmod +x "$app_dir/$BIN_PATH" || die "не удалось сделать $BIN_PATH исполняемым"
+    staging="${app_dir}.spi-new.$$"
+    rm -rf -- "$staging"
+    TEMP_DIRS+=("$staging")
+    mkdir -p "$staging" || die "не удалось создать $staging"
+    cp -a "$base"/. "$staging"/ || die "не удалось скопировать файлы приложения"
+    find "$staging" -type f -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
+    chmod +x "$staging/$BIN_PATH" || die "не удалось сделать $BIN_PATH исполняемым"
+    rm -rf -- "$app_dir" || die "не удалось заменить $app_dir"
+    mv -- "$staging" "$app_dir" || die "не удалось переместить приложение в $app_dir"
+
     ln -sfn "$app_dir/$BIN_PATH" "/usr/local/bin/$APP_NAME" \
         || die "не удалось создать ссылку /usr/local/bin/$APP_NAME"
 
@@ -394,11 +425,30 @@ remove_exported() {
     rm -f "$home/.local/bin/$app" "/usr/local/bin/$app" 2>/dev/null || true
 
     for dir in "$home/.local/share/applications" "/usr/local/share/applications" "/usr/share/applications"; do
-        if [ -d "$dir" ]; then
-            find "$dir" -maxdepth 1 -type f -name "*${app}*.desktop" -delete 2>/dev/null || true
-            if have update-desktop-database; then
-                update-desktop-database "$dir" >/dev/null 2>&1 || true
+        [ -d "$dir" ] || continue
+        # Удаляем только ярлыки, которые действительно относятся к приложению:
+        # совпадение имени файла или Exec=.../app. Широкий шаблон *app* удалял
+        # бы чужие ярлыки (например, «git» -> «giggle.desktop»).
+        while IFS= read -r -d '' file; do
+            local base
+            base="$(basename -- "$file")"
+            if [ "$base" = "$app.desktop" ] || [ "$base" = "${app}-exported.desktop" ] \
+                || awk -v app="$app" '
+                    /^Exec=/ {
+                        line = $0
+                        sub(/^Exec=/, "", line)
+                        split(line, parts, " ")
+                        binary = parts[1]
+                        sub(/.*\//, "", binary)
+                        if (binary == app) found = 1
+                    }
+                    END { exit(found ? 0 : 1) }
+                ' "$file" 2>/dev/null; then
+                rm -f -- "$file"
             fi
+        done < <(find "$dir" -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null)
+        if have update-desktop-database; then
+            update-desktop-database "$dir" >/dev/null 2>&1 || true
         fi
     done
 }
@@ -433,15 +483,35 @@ remove_archive() {
 }
 
 remove_package() {
-    local type="$1" target="$2"
+    local type="$1" target
+    shift || true
+    local -a targets=("$@")
 
     case "$type" in
         --apt|--spi|--deb)
-            validate_name "$target" "имя пакета"
+            [ "${#targets[@]}" -gt 0 ] || usage_die "укажите имя пакета"
+            for target in "${targets[@]}"; do
+                validate_name "$target" "имя пакета"
+            done
             require_root
-            info "[APT] Удаление $target..."
-            apt_get remove -y -- "$target" || die "APT не смог удалить $target"
+            info "[APT] Удаление: ${targets[*]}..."
+            apt_get remove -y -- "${targets[@]}" || die "APT не смог удалить ${targets[*]}"
             ;;
+        --yum|--dnf|--aur|--flatpak|--archive)
+            [ "${#targets[@]}" -eq 1 ] || usage_die "для этого типа удаления нужна одна цель"
+            target="${targets[0]}"
+            remove_single_package "$type" "$target"
+            ;;
+        *)
+            die "неизвестный тип пакета: $type (см. spi help)"
+            ;;
+    esac
+}
+
+remove_single_package() {
+    local type="$1" target="$2"
+
+    case "$type" in
         --yum|--dnf)
             validate_name "$target" "имя пакета"
             ensure_distrobox
@@ -636,6 +706,14 @@ show_help() {
     printf '%s\n' "  sudo spi repo-update [URL]            Обновить список пакетов SPI"
     printf '%s\n' "  spi drivers-list                      Список доступных драйверов"
     printf '\n'
+    printf '%b\n' "${YELLOW}Магазин приложений:${NC}"
+    printf '%s\n' "  spi store                           Графический магазин приложений (GTK)"
+    printf '%s\n' "  spi store tui                       Терминальный магазин приложений"
+    printf '%s\n' "  spi store list                      Вывести каталог и выйти"
+    printf '%s\n' "  spi store json                      Вывести каталог в JSON"
+    printf '%s\n' "  spi store search <запрос>           Поиск по каталогу"
+    printf '%s\n' "  spi store update                    Обновить список пакетов репозитория"
+    printf '\n'
     printf '%b\n' "${YELLOW}Прочее:${NC}"
     printf '%s\n' "  spi run <программа> [аргументы]       Запустить программу (в т.ч. из контейнера)"
     printf '%s\n' "  sudo spi update                       Обновить APT, Flatpak и контейнеры"
@@ -675,13 +753,13 @@ main() {
             install_package "$type" "$target"
             ;;
         remove)
-            local type="${1:-}" target="${2:-}"
+            local type="${1:-}"
+            shift || true
             case "$type" in
                 ''|help|--help|-h) show_help; [ -z "$type" ] && exit 2 || exit 0 ;;
             esac
-            [ "$#" -le 2 ] || usage_die "слишком много аргументов: spi remove <тип> <цель>"
-            [ -n "$target" ] || usage_die "использование: spi remove <--apt|--yum|--aur|--flatpak|--archive> <цель>"
-            remove_package "$type" "$target"
+            [ "$#" -ge 1 ] || usage_die "использование: spi remove <--apt|--yum|--aur|--flatpak|--archive> <цель>"
+            remove_package "$type" "$@"
             ;;
         search)
             search_packages "${1:-}"
@@ -731,6 +809,10 @@ main() {
             ;;
         drivers-list)
             drivers_list
+            ;;
+        store|tui|shop)
+            [ -f "$STORE" ] || die "магазин приложений не найден: $STORE"
+            python3 "$STORE" "$@" || exit $?
             ;;
         run)
             [ -n "${1:-}" ] || usage_die "использование: spi run <программа> [аргументы]"

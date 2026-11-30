@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Точечные регрессионные проверки для SPI Store.
+
+Запускаются из tests/smoke.sh после сборки и установки пакета:
+
+    python3 tests/regressions.py <имя-проверки>
+
+Каждая проверка завершается кодом 0 при успехе и печатает причину ошибки в
+stderr при неудаче. Модуль намеренно не использует сеть и реальные пакетные
+менеджеры: проверяются разбор, формирование команд и защитные проверки.
+"""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+STORE_PATH = os.environ.get("SPI_STORE_PATH")
+if not STORE_PATH:
+    installed = pathlib.Path("/usr/share/spi/spi_store")
+    STORE_PATH = str(
+        installed.parent if installed.is_dir() else ROOT / "src"
+    )
+sys.path.insert(0, STORE_PATH)
+
+
+def fail(message: str) -> None:
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def check_repo_url_setting() -> None:
+    from spi_store.gui import commands
+
+    with tempfile.TemporaryDirectory() as directory:
+        old_repo_dir = os.environ.get("SPI_REPO_DIR")
+        old_repo_url = os.environ.get("SPI_REPO_URL")
+        try:
+            os.environ["SPI_REPO_DIR"] = directory
+            os.environ.pop("SPI_REPO_URL", None)
+            path = os.path.join(directory, "repo.url")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("# comment\nhttps://example.org/packages.txt\n")
+            if commands.repo_url() != "https://example.org/packages.txt":
+                fail("repo_url() не прочитал SPI_REPO_DIR/repo.url")
+
+            reset = commands.set_repo_url("")
+            if reset is None or reset.argv[:2] != ["rm", "-f"]:
+                fail("пустой URL должен сбрасывать настройку через rm -f")
+            if reset.argv[-1] != path:
+                fail("сброс URL указывает не на repo.url")
+
+            if commands.set_repo_url("javascript:alert(1)") is not None:
+                fail("небезопасная схема URL не отклонена")
+            if commands.set_repo_url("https://ok.example/") is None:
+                fail("корректный https URL отклонён")
+        finally:
+            if old_repo_dir is None:
+                os.environ.pop("SPI_REPO_DIR", None)
+            else:
+                os.environ["SPI_REPO_DIR"] = old_repo_dir
+            if old_repo_url is not None:
+                os.environ["SPI_REPO_URL"] = old_repo_url
+
+
+def check_cleanup_without_shell() -> None:
+    from spi_store.gui import commands
+
+    operation = commands.cleanup_cache()
+    if "sh" in operation.argv or "-c" in operation.argv:
+        fail("очистка кэша всё ещё использует shell: %r" % (operation.argv,))
+    if "-delete" not in operation.argv or "*.deb" not in operation.argv:
+        fail("команда очистки кэша неполная: %r" % (operation.argv,))
+
+
+def check_archive_catalogue() -> None:
+    from spi_store.gui import catalogue
+    from spi_store.gui.catalogue import SOURCE_ARCHIVE
+
+    with tempfile.TemporaryDirectory() as directory:
+        app_dir = os.path.join(directory, "helloapp")
+        os.makedirs(app_dir)
+        with open(os.path.join(app_dir, "init.conf"), "w", encoding="utf-8") as handle:
+            handle.write("APP_NAME=Hello App\nDESCRIPTION=Test archive\n")
+        apps = catalogue.list_archive_apps(directory)
+        if len(apps) != 1:
+            fail("list_archive_apps вернул %d записей вместо 1" % len(apps))
+        app = apps[0]
+        if app.source != SOURCE_ARCHIVE:
+            fail("источник архивного приложения: %r" % app.source)
+        if not app.installed:
+            fail("архивное приложение не помечено установленным")
+        if app.name != "Hello App":
+            fail("имя архивного приложения не прочитано: %r" % app.name)
+
+
+def check_catalog_stats_extra_sources() -> None:
+    from spi_store.model import App, Catalog
+
+    catalog = Catalog(
+        [
+            App(name="one", source="yum"),
+            App(name="two", source="aur", installed=True),
+            App(name="three", source="archive"),
+        ]
+    )
+    stats = catalog.stats()
+    if stats.get("yum") != 1 or stats.get("aur") != 1 or stats.get("archive") != 1:
+        fail("stats() не учитывает дополнительные источники: %r" % stats)
+    if stats.get("total") != 3 or stats.get("installed") != 1:
+        fail("stats() неверно считает всего/установленные: %r" % stats)
+
+
+def check_flatpak_catalogue_parsing() -> None:
+    from spi_store import sources
+
+    calls = []
+    rows = {
+        "--user": (
+            "org.example.One\tOne\tFirst\t1.0\n"
+            "org.example.Dup\tDup\tDuplicate\t1.0\n"
+        ),
+        "--system": (
+            "org.example.Dup\tDup\tDuplicate\t1.0\n"
+            "org.example.Two\tTwo\tSecond\t2.0\n"
+        ),
+    }
+
+    def fake_run(argv, timeout=0, env=None):
+        calls.append(list(argv))
+        scope = "--user" if "--user" in argv else "--system"
+        return 0, rows[scope]
+
+    old_available = sources.flatpak_available
+    old_run = sources.run_capture
+    try:
+        sources.flatpak_available = lambda: True
+        sources.run_capture = fake_run
+        parsed = sources.flatpak_remote_rows()
+        identifiers = [row[0] for row in parsed]
+        if identifiers != ["org.example.One", "org.example.Dup", "org.example.Two"]:
+            fail("flatpak_remote_rows разобрал неверно: %r" % (identifiers,))
+        if len(calls) != 2 or calls[0][:3] != ["flatpak", "remote-ls", "--user"]:
+            fail("области Flatpak опрошены неверно: %r" % (calls,))
+        apps = sources.load_flatpak_apps()
+        if len(apps) != 3 or apps[0].name != "One":
+            fail("load_flatpak_apps собрал неверный каталог")
+    finally:
+        sources.flatpak_available = old_available
+        sources.run_capture = old_run
+
+
+def check_flatpak_updates_columns() -> None:
+    from spi_store import sources
+
+    def fake_run(argv, timeout=0, env=None):
+        if "--updates" not in argv:
+            return 0, ""
+        return 0, "org.example.App\tExample\tUpdated\t3.0\n"
+
+    old_available = sources.flatpak_available
+    old_run = sources.run_capture
+    try:
+        sources.flatpak_available = lambda: True
+        sources.run_capture = fake_run
+        rows = sources.flatpak_remote_rows(updates=True)
+        if rows != [["org.example.App", "Example", "Updated", "3.0"]]:
+            fail("обновления Flatpak разобраны неверно: %r" % (rows,))
+    finally:
+        sources.flatpak_available = old_available
+        sources.run_capture = old_run
+
+
+def check_downloaded_path_parser() -> None:
+    from spi_store.actions import StoreActions
+
+    with tempfile.NamedTemporaryFile(suffix=".deb") as handle:
+        path = handle.name
+        actions = StoreActions(host=object())
+        variants = [
+            "Файл: %s" % path,
+            "Использую кэш: %s (флаг --force — скачать заново)" % path,
+            "Установка пакета: %s" % path,
+        ]
+        for line in variants:
+            if actions.path_of_downloaded([line]) != path:
+                fail("path_of_downloaded не распознал строку: %r" % line)
+        if actions.path_of_downloaded(["Файл: /no/such/file.deb"]) is not None:
+            fail("path_of_downloaded вернул несуществующий файл")
+
+
+def check_flatpak_scope() -> None:
+    from spi_store.actions import StoreActions
+
+    expected = "--system" if os.geteuid() == 0 else "--user"
+    if StoreActions.flatpak_scope() != expected:
+        fail("flatpak_scope вернул %r вместо %r" % (StoreActions.flatpak_scope(), expected))
+
+
+def check_error_handling() -> None:
+    """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
+    binary = os.path.join(STORE_PATH, "spi")
+    if not os.path.isfile(binary):
+        binary = "/usr/bin/spi"
+    scenarios = [
+        (["install", "--apt"], 2),
+        (["install", "--apt", "-y"], 1),
+        (["remove", "--apt"], 2),
+        (["install", "--archive", "/nonexistent/spi-test.tar.gz"], 1),
+        (["install", "--flatpak", "../evil"], 1),
+        (["repo-update", "--url"], 2),
+        (["search", "-x"], 1),
+    ]
+    marker = re.compile(r"Traceback|UnboundLocalError|TypeError|NoneType|AttributeError")
+
+    for args, expected in scenarios:
+        result = subprocess.run(
+            [binary] + args,
+            input="",
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        output = (result.stdout or "") + (result.stderr or "")
+        if result.returncode != expected:
+            fail(
+                "spi %s: код %d, ожидался %d; вывод: %s"
+                % (" ".join(args), result.returncode, expected, output.strip()[:200])
+            )
+        if marker.search(output):
+            fail("spi %s: в выводе есть признак необработанной ошибки: %s"
+                 % (" ".join(args), marker.search(output).group(0)))
+        if not output.strip():
+            fail("spi %s: ошибка без сообщения" % " ".join(args))
+
+
+CHECKS = {
+    "repo-url": check_repo_url_setting,
+    "cleanup-no-shell": check_cleanup_without_shell,
+    "archive-catalogue": check_archive_catalogue,
+    "catalog-stats": check_catalog_stats_extra_sources,
+    "flatpak-parsing": check_flatpak_catalogue_parsing,
+    "flatpak-updates": check_flatpak_updates_columns,
+    "downloaded-path": check_downloaded_path_parser,
+    "flatpak-scope": check_flatpak_scope,
+    "error-handling": check_error_handling,
+}
+
+
+def main(argv) -> int:
+    if len(argv) != 2 or argv[1] not in CHECKS:
+        print("использование: regressions.py {%s}" % "|".join(sorted(CHECKS)), file=sys.stderr)
+        return 2
+    CHECKS[argv[1]]()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

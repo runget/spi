@@ -1,3 +1,117 @@
+spi (4.3.0~pre-release-v4-1) unstable; urgency=medium
+
+  * The graphical mode now covers every SPI operation: installing from another
+    distribution (Fedora or Arch), creating a container, installing local
+    .deb/.rpm/tar files, removing archive applications, running a program with
+    arguments, updating the system, updating the package list, cleaning the
+    download cache and listing downloaded files.
+  * New: preferences dialog with the package list URL.
+  * New: empty state with an explanation and an action instead of a blank
+    screen.
+  * New: the Journal section moved to the sidebar; the header keeps the
+    search, catalogue refresh and main menu.
+  * Fixed GTK layout errors: the application now starts and resizes without
+    warnings, and pane widths follow the window size.
+  * Fixed: the size-allocate handler used panes before they were created.
+  * Fixed archive installation: symlinks escaping the archive and unsafe
+    ICON_PATH values are rejected; installation is staged before replacing
+    /opt. Local RPM paths are resolved before running alien in a temporary
+    directory.
+  * Fixed removal: multiple packages are accepted by remove --apt/--spi/--deb,
+    and desktop shortcuts are removed by exact name or Exec binary instead of
+    a broad glob.
+  * Fixed the store catalogue: Flatpak is listed through remote-ls for user
+    and system scopes, archives and containers are not duplicated on reload,
+    source counters include every source, and Flatpak/Arch container updates
+    are displayed and applied.
+  * Fixed store operations: a missing deb candidate produces a clear error,
+    the exact deb package name is remembered after installation (including
+    cache hits), and the terminal task stays attached to the right app.
+  * Fixed service actions: cache cleanup runs without a shell, repo.url uses
+    SPI_REPO_DIR and validates the URL scheme, Flatpak identifiers are
+    validated and the user/system scope is selected from privileges.
+  * System commands run with LC_ALL=C for stable output parsing.
+  * Added an error-handling check: invalid CLI arguments exit with the
+    expected status and a clear message, without tracebacks.
+  * Install the Debian changelog as changelog.Debian.gz so lintian is clean.
+  * The build is labelled PRE-RELEASE-V4 (channel pre-release-v4).
+  * Test suite extended to 251 checks.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Mon, 30 Nov 2026 23:00:00 +0300
+
+spi (4.2.0~prealpha1) unstable; urgency=medium
+
+  * Reworked graphical mode: header bar with search and view switcher,
+    sidebar split into sections, sources and categories, grid of application
+    tiles and a details panel with a pinned action button.
+  * New sections: Installed, Updates and Journal; the Updates section lists
+    available apt, flatpak and container updates with an "Update all" button.
+  * The graphical mode now covers every SPI operation: install and remove
+    from the SPI repository, APT, Flatpak, driver bundles and containers;
+    install local .deb, .rpm and tar archives; remove archive applications;
+    run a program; update the system; update the package list; clean the
+    download cache; show downloaded files.
+  * New main menu with all service actions, about dialog and keyboard
+    shortcuts (F5, Ctrl+F, Ctrl+U, Ctrl+Q).
+  * Application icons are resolved from the icon theme, from .desktop files
+    of installed applications and from the vendor site; generated letter
+    avatars are used when no icon is found.
+  * Fixed: widgets created at runtime were not shown; the operation queue was
+    not polled, so the journal stayed empty; rebuilding the catalogue with
+    thousands of packages no longer hangs.
+  * Test suite extended to 226 checks.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Mon, 30 Nov 2026 22:00:00 +0300
+
+spi (4.1.3~prealpha1) unstable; urgency=medium
+
+  * New graphical mode for SPI Store: a GTK 3 window with the category list,
+    a grid of application tiles with icons, a details panel, a search field,
+    a status bar and an operation journal.
+  * Application icons are resolved from the icon theme, from .desktop files
+    of installed applications and from the vendor site; a generated letter
+    avatar is used as the last resort.
+  * Descriptions, versions, sizes, categories and state are shown for every
+    package in the window.
+  * The operation journal and a separate progress window show the output of
+    apt-get, flatpak, spm and rdt line by line.
+  * Launchable from the applications menu: spi-store.desktop and the
+    org.runget.spi.Store icon.
+  * Root privileges are requested through polkit (pkexec) with the system
+    authorisation dialog.
+  * The APT catalogue (63,681 packages) is loaded in the background without
+    blocking the window.
+  * "spi store" now starts the graphical mode; the previous terminal
+    interface moved to "spi store tui" and "spi store tui --text".
+  * New subcommands: list, json, search, update. The old flags still work.
+  * Added screenshots in docs/screenshots/ and a release page in index.html.
+  * Test suite extended from 200 to 218 checks, including a headless run of
+    the graphical mode under Xvfb.
+  * New dependencies: python3-gi and gir1.2-gtk-3.0.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Sun, 30 Nov 2026 21:00:00 +0300
+
+spi (4.1.3~prealpha1) unstable; urgency=medium
+
+  * New SPI Store: a terminal application store for SPI. It shows a single
+    catalogue built from the SPI repository, APT, Flatpak and driver bundles
+    and can install, update, download and remove applications.
+  * SPI Store has a full-screen curses interface (categories, package list,
+    details panel, search, dialogs, live operation log) and a text mode
+    fallback with the same functionality for terminals without curses.
+  * SPI Store knows which packages are really installed: it uses dpkg,
+    flatpak and a local state file with the exact deb package names.
+  * Operations that need root are confirmed in the interface and performed
+    through sudo with a cached timestamp, so the password is asked once.
+  * New subcommand "spi store" and the /usr/bin/spi-store symlink.
+  * Non-interactive modes for scripting: --list, --json, --search,
+    --category, --source, --installed, --sort.
+  * The full-screen interface uses the curses module of the Python standard
+    library; the text mode is used automatically when curses is missing or
+    the terminal cannot draw a full screen.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Sat, 29 Nov 2026 21:00:00 +0300
+
 spi (3.0.4) unstable; urgency=medium
 
   * Document every output marker in "spi help": [OK], [!], [..], [?], [x],

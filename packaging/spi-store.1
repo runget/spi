@@ -1,0 +1,197 @@
+.TH SPI-STORE 1 "2026-11-30" "SPI 4.3.0~pre-release-v4-1" "User Commands"
+.SH NAME
+spi-store \- terminal application store for SPI
+.SH SYNOPSIS
+.B spi store
+.RI [ options ]
+.br
+.B spi store tui
+.RI [ options ]
+.br
+.B spi-store
+.RI [ options ]
+.SH DESCRIPTION
+.B SPI Store
+is an application store.  It builds one catalogue from the SPI package
+repository, APT, Flatpak and the driver bundles and lets you install,
+update, download and remove applications.
+.PP
+The store has two interfaces:
+.TP
+.B graphical
+The default mode.  A GTK 3 window with the category list on the left,
+a grid of application tiles with icons in the centre, the details of the
+selected application below, a search field at the top and a status bar
+at the bottom.  A journal tab keeps the output of every operation.
+.TP
+.B terminal
+The full-screen curses interface and its text fallback, available as
+.B spi store tui
+or with
+.BR \-\-text .
+Both interfaces provide the same functionality.
+.SH COMMANDS
+.TP
+.B gui
+Start the graphical interface.  This is the default.
+.TP
+.B tui
+Start the terminal interface.
+.TP
+.B list
+Print the catalogue as a table and exit.
+.TP
+.B json
+Print the catalogue as JSON and exit.
+.TP
+.BI search " query"
+Search the catalogue.
+.TP
+.B update
+Update the SPI package list and exit.  Requires root.
+.SH OPTIONS
+.TP
+.B \-\-text
+Use the terminal interface even when a full-screen terminal is available.
+.TP
+.B \-\-list
+Print the catalogue as a table and exit.
+.TP
+.B \-\-json
+Print the catalogue as JSON and exit.
+.TP
+.BI \-\-category " CATEGORY"
+Show only one category.  Both the canonical name
+.RB ( games ", " development ") and the display name
+.RB ( "Игры" ", " "Разработка" )
+are accepted.
+.TP
+.BI \-\-source " SOURCE"
+Limit the catalogue to one source:
+.BR spi ", " apt ", " flatpak " or " drivers .
+.TP
+.BI \-\-search " QUERY"
+Search by name, developer, description or category.
+.TP
+.B \-\-installed
+Show only installed applications.
+.TP
+.BI \-\-sort " MODE"
+Sort by
+.BR name ", " developer ", " source ", " size " or " category .
+.TP
+.B \-\-update
+Update the SPI package list and exit.  Requires root.
+.TP
+.B \-\-no\-apt
+Do not load the APT catalogue.
+.TP
+.B \-\-no\-flatpak
+Do not load the Flatpak catalogue.
+.TP
+.B \-\-version
+Print the version and exit.
+.SH KEYS
+.TP
+.B Up/Down, PgUp/PgDn, Home/End
+Move through the catalogue.
+.TP
+.B Tab
+Switch between the category list and the package list.
+.TP
+.B Enter
+Open the action menu for the selected package.
+.TP
+.B i
+Install the selected package.
+.TP
+.B r
+Remove the selected package.
+.TP
+.B d
+Download the .deb file without installing it.
+.TP
+.B /
+Search.
+.TP
+.B s
+Change the sort order.
+.TP
+.B f
+Show only installed applications.
+.TP
+.B u
+Update the SPI package list.
+.TP
+.B U
+Update the system (APT and Flatpak).
+.TP
+.B c
+Clean the download cache.
+.TP
+.B R
+Reload the catalogue.
+.TP
+.B l
+Show the operation log.
+.TP
+.B ?
+Show the help screen.
+.TP
+.B q
+Quit.
+.SH PRIVILEGES
+Browsing and downloading do not need root.  Installing and removing
+packages does.  The terminal interface asks for confirmation, then runs
+.B sudo \-v
+once and uses the cached timestamp, so the password is requested only
+once per session.  The graphical interface uses
+.BR pkexec (1)
+and shows the system authorisation dialog; if it is unavailable, run
+the program as root.  Flatpak applications are installed into the user
+profile and never need root.
+.SH FILES
+.TP
+.I /etc/spi/repo/packages.txt
+SPI package list.
+.TP
+.I /etc/spi/repo/drivers.txt
+Driver bundle list.
+.TP
+.I ~/.local/state/spi-store/resolved.json
+Exact deb package names of applications installed through the store.
+.TP
+.I /var/cache/spi/downloads
+Download cache used by root.
+.TP
+.I ~/.cache/spi/downloads
+Download cache used by unprivileged users.
+.SH ENVIRONMENT
+.TP
+.B SPI_REPO_DIR
+Override the repository directory.
+.TP
+.B SPI_DOWNLOAD_DIR
+Override the download directory.
+.TP
+.B SPI_STORE_STATE_DIR
+Override the directory with the store state file.
+.TP
+.B SPI_APT_LISTS
+Override the directory with the APT indices.
+.SH EXAMPLES
+.nf
+spi store
+spi store \-\-text
+spi store \-\-list \-\-category games
+spi store \-\-search chrome \-\-source all
+spi store \-\-json \-\-installed
+.fi
+.SH SEE ALSO
+.BR spi (1),
+.BR rdt (1),
+.BR apt-get (8),
+.BR flatpak (1)
+.SH AUTHOR
+SPI Store is part of SPI by Kolyadual, parovozvless and kirilldual0987.
+Licensed under the GNU General Public License version 3 or later.

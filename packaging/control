@@ -1,18 +1,24 @@
 Package: spi
-Version: 3.0.4
+Version: 4.3.0~pre-release-v4-1
 Section: admin
 Priority: optional
 Architecture: all
 Maintainer: kirilldual0987 <kirilldual0987@users.noreply.github.com>
 Installed-Size: 96
-Depends: python3 (>= 3.8), python3-requests, curl, ca-certificates
-Suggests: distrobox, podman, docker.io, flatpak, alien, shellcheck
+Depends: python3 (>= 3.8), python3-requests, python3-gi, gir1.2-gtk-3.0, curl, ca-certificates
+Suggests: distrobox, podman, docker.io, flatpak, alien, shellcheck, policykit-1, librsvg2-common, adwaita-icon-theme, xdg-utils
 Homepage: https://github.com/runget/spi
 Description: System Package Installer for Runget and Debian-based systems
  SPI is a unified package installer that works with APT, the SPI .deb
  repository, distrobox containers (Fedora DNF and Arch AUR), Flatpak,
  local .deb/.rpm files, driver bundles and self-contained tar archives.
  .
- Version 3 fixes the v2 regressions, unifies repository paths, adds
- download integrity checks, safer archive installation, correct root
- handling and proper exit codes.
+ The package also ships SPI Store, an application store with a graphical
+ interface (GTK 3) and a terminal interface. The graphical mode shows one
+ catalogue built from the SPI repository, APT, Flatpak, driver bundles and
+ containers, with icons, descriptions, search, pending updates and one-click
+ install, update and remove. Every SPI operation is available from the
+ graphical mode. The terminal mode is available as "spi store tui".
+ .
+ Version 4.3.0~pre-release-v4-1 is the PRE-RELEASE-V4 build: the interface and the
+ file formats may still change before the stable release.
