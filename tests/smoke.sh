@@ -494,6 +494,35 @@ check_rc "относительная ссылка за пределы архив
 assert_contains "сообщение о выходе за пределы" "выходит за пределы архива"
 assert_no_file "приложение с относительной ссылкой не установлено" "/opt/symlinkapp2"
 
+# Обход старой проверки: ссылка считается от корня распаковки, а приложение
+# ставится из вложенного каталога. В архиве ссылка ведёт на безобидную
+# заглушку внутри /tmp, после установки в /opt — на /etc/shadow.
+ESCAPE="$WORK/escapeapp"
+mkdir -p "$ESCAPE/a/pkg/sub" "$ESCAPE/a/pkg/bin" "$ESCAPE/etc"
+printf 'APP_NAME=escapeapp\nBIN_PATH=bin/x\nDESKTOP_FILE=sub/leak.desktop\n' >"$ESCAPE/a/pkg/init.conf"
+printf '#!/bin/sh\necho safe\n' >"$ESCAPE/a/pkg/bin/x"
+chmod +x "$ESCAPE/a/pkg/bin/x"
+ln -s ../../../etc/shadow "$ESCAPE/a/pkg/sub/leak.desktop"
+printf 'decoy\n' >"$ESCAPE/etc/shadow"
+tar -czf "$WORK/escapeapp.tar.gz" -C "$ESCAPE" .
+check_rc "ссылка за пределы каталога приложения отклонена" 1 \
+    spi install --archive "$WORK/escapeapp.tar.gz"
+assert_contains "сообщение о выходе за пределы приложения" "выходит за пределы архива"
+assert_no_file "утечка через .desktop не создана" "/usr/share/applications/leak.desktop"
+assert_no_file "приложение с утечкой не установлено" "/opt/escapeapp"
+
+# Законная относительная ссылка внутри приложения не должна ломать установку.
+LINKOK="$WORK/linkok"
+mkdir -p "$LINKOK/pkg/bin"
+printf 'APP_NAME=linkok\nBIN_PATH=bin/real\n' >"$LINKOK/pkg/init.conf"
+printf '#!/bin/sh\necho link-ok\n' >"$LINKOK/pkg/bin/real"
+chmod +x "$LINKOK/pkg/bin/real"
+ln -s real "$LINKOK/pkg/bin/alias"
+tar -czf "$WORK/linkok.tar.gz" -C "$LINKOK" .
+check_rc "внутренняя относительная ссылка разрешена" 0 spi install --archive "$WORK/linkok.tar.gz"
+assert_file "приложение со внутренней ссылкой установлено" "/opt/linkok/bin/alias"
+check_rc "удаление приложения со ссылкой" 0 spi remove --archive linkok
+
 echo "== Драйверы =="
 printf 'test:coreutils\n' >"$WORK/drivers.txt"
 check_rc "rdt version" 0 /usr/share/spi/rdt version

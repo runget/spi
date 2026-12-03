@@ -302,6 +302,26 @@ validate_relative_path() {
     esac
 }
 
+# Проверяет, что все символические ссылки внутри каталога указывают только
+# внутрь него же. Абсолютные ссылки запрещены. Проверка идёт относительно
+# каталога приложения ($base), а не всего каталога распаковки: после установки
+# в /opt/<app> относительная ссылка будет отсчитываться от нового места.
+validate_links_within() {
+    local root="$1" link link_target link_real
+    while IFS= read -r -d '' link; do
+        link_target="$(readlink -- "$link")" || die "не удалось прочитать ссылку $link"
+        case "$link_target" in
+            /*) die "архив содержит абсолютную символическую ссылку; установка отклонена" ;;
+        esac
+        link_real="$(realpath -m -- "$(dirname "$link")/$link_target" 2>/dev/null)" \
+            || die "не удалось проверить символическую ссылку в архиве"
+        case "$link_real" in
+            "$root"|"$root"/*) ;;
+            *) die "символическая ссылка выходит за пределы архива; установка отклонена" ;;
+        esac
+    done < <(find "$root" -type l -print0 2>/dev/null)
+}
+
 install_archive() {
     local archive="$1"
     local temp_dir conf base app_dir staging
@@ -317,25 +337,9 @@ install_archive() {
     tar --no-same-owner -xf "$archive" -C "$temp_dir" 2>/dev/null \
         || die "не удалось распаковать архив (поддерживаются tar/tar.gz/tar.xz/tar.bz2)"
 
-    if find "$temp_dir" \( -type b -o -type c -o -type p -o -type s \) -print -quit 2>/dev/null | grep -q .; then
+    if find "$temp_dir" \( -type b -o -type c -o -type p -o -type s \) -print -quit 2>/dev/null | grep . >/dev/null; then
         die "архив содержит device/fifo/socket-файлы; установка отклонена"
     fi
-
-    # Символические ссылки не должны выходить за пределы распакованного архива:
-    # иначе chmod/install от root могли бы затронуть произвольный файл системы.
-    while IFS= read -r -d '' link; do
-        local link_target link_real
-        link_target="$(readlink -- "$link")" || die "не удалось прочитать ссылку $link"
-        case "$link_target" in
-            /*) die "архив содержит абсолютную символическую ссылку; установка отклонена" ;;
-        esac
-        link_real="$(realpath -m -- "$(dirname "$link")/$link_target" 2>/dev/null)" \
-            || die "не удалось проверить символическую ссылку в архиве"
-        case "$link_real" in
-            "$temp_dir"/*) ;;
-            *) die "символическая ссылка выходит за пределы архива; установка отклонена" ;;
-        esac
-    done < <(find "$temp_dir" -type l -print0 2>/dev/null)
 
     if [ -f "$temp_dir/init.conf" ]; then
         conf="$temp_dir/init.conf"
@@ -361,9 +365,17 @@ install_archive() {
         validate_relative_path "$ICON_PATH" "ICON_PATH"
     fi
 
+    validate_links_within "$base"
+
     [ -f "$base/$BIN_PATH" ] || die "BIN_PATH указывает на несуществующий файл: $BIN_PATH"
     if [ -n "$DESKTOP_FILE" ] && [ ! -f "$base/$DESKTOP_FILE" ]; then
         die "DESKTOP_FILE указывает на несуществующий файл: $DESKTOP_FILE"
+    fi
+    if [ -n "$DESKTOP_FILE" ] && [ -L "$base/$DESKTOP_FILE" ]; then
+        die "DESKTOP_FILE не должен быть символической ссылкой: $DESKTOP_FILE"
+    fi
+    if [ -n "$ICON_PATH" ] && [ -e "$base/$ICON_PATH" ] && [ -L "$base/$ICON_PATH" ]; then
+        die "ICON_PATH не должен быть символической ссылкой: $ICON_PATH"
     fi
 
     app_dir="/opt/$APP_NAME"
@@ -377,6 +389,9 @@ install_archive() {
     TEMP_DIRS+=("$staging")
     mkdir -p "$staging" || die "не удалось создать $staging"
     cp -a "$base"/. "$staging"/ || die "не удалось скопировать файлы приложения"
+    # Повторная проверка уже на месте установки: ссылка, законная внутри
+    # распакованного дерева, после смены глубины может указывать наружу.
+    validate_links_within "$staging"
     find "$staging" -type f -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
     chmod +x "$staging/$BIN_PATH" || die "не удалось сделать $BIN_PATH исполняемым"
     rm -rf -- "$app_dir" || die "не удалось заменить $app_dir"
@@ -385,13 +400,13 @@ install_archive() {
     ln -sfn "$app_dir/$BIN_PATH" "/usr/local/bin/$APP_NAME" \
         || die "не удалось создать ссылку /usr/local/bin/$APP_NAME"
 
-    if [ -n "$DESKTOP_FILE" ]; then
+    if [ -n "$DESKTOP_FILE" ] && [ ! -L "$app_dir/$DESKTOP_FILE" ]; then
         install -Dm644 "$app_dir/$DESKTOP_FILE" "/usr/share/applications/$(basename "$DESKTOP_FILE")" \
             || die "не удалось установить .desktop файл"
         have update-desktop-database && update-desktop-database >/dev/null 2>&1 || true
     fi
 
-    if [ -n "$ICON_PATH" ] && [ -f "$app_dir/$ICON_PATH" ]; then
+    if [ -n "$ICON_PATH" ] && [ -f "$app_dir/$ICON_PATH" ] && [ ! -L "$app_dir/$ICON_PATH" ]; then
         install -Dm644 "$app_dir/$ICON_PATH" "/usr/share/pixmaps/$(basename "$ICON_PATH")" 2>/dev/null || true
     fi
 
