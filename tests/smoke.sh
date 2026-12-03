@@ -255,10 +255,12 @@ check_rc "HTML не принимается как deb" 1 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm download bad
 assert_no_file "битый deb не сохранён" "$DL/bad.deb"
 assert_no_file "part-файл удалён" "$DL/bad.deb.part"
+assert_eq "не осталось .part после ошибки" "$(find "$DL" -name '*.part' | wc -l)" "0"
 
 check_rc "404 обрабатывается" 1 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm download missing
 assert_no_file "отсутствующий deb не сохранён" "$DL/missing.deb"
+assert_eq "не осталось .part после 404" "$(find "$DL" -name '*.part' | wc -l)" "0"
 
 check_rc "spm install из локального репозитория" 0 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm install good

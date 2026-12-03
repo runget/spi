@@ -34,6 +34,7 @@ except ImportError:
 VERSION = "4.3.0~pre-release-v4-1"
 DEFAULT_REPO_URL = "https://github.com/Kolyadual/spi/releases/download/spi/packages.txt"
 MAX_REPO_BYTES = 5 * 1024 * 1024
+MAX_DEB_BYTES = 2 * 1024 * 1024 * 1024
 DEB_MAGIC = b"!<arch>\n"
 
 
@@ -373,7 +374,8 @@ class SimplePackageManager:
             print(f"Использую кэш: {final_path} (флаг --force — скачать заново)")
             return final_path
 
-        part_path = final_path.with_name(final_path.name + ".part")
+        # Свой .part на процесс: параллельные загрузки не затирают друг друга.
+        part_path = final_path.with_name("%s.%d.part" % (final_path.name, os.getpid()))
         part_path.unlink(missing_ok=True)
 
         print(f"Загрузка пакета: {package['name']}")
@@ -382,15 +384,21 @@ class SimplePackageManager:
         try:
             with self.session.get(package["url"], stream=True, timeout=(20, 180), allow_redirects=True) as response:
                 response.raise_for_status()
+                if not response.url.lower().startswith(("http://", "https://")):
+                    raise ValueError("некорректный адрес загрузки после перенаправления")
                 total = int(response.headers.get("content-length") or 0)
+                if total > MAX_DEB_BYTES:
+                    raise ValueError("пакет больше допустимых %d байт" % MAX_DEB_BYTES)
                 done = 0
                 last_percent = -5
                 with open(part_path, "wb") as handle:
                     for chunk in response.iter_content(chunk_size=1024 * 1024):
                         if not chunk:
                             continue
-                        handle.write(chunk)
                         done += len(chunk)
+                        if done > MAX_DEB_BYTES:
+                            raise ValueError("пакет больше допустимых %d байт" % MAX_DEB_BYTES)
+                        handle.write(chunk)
                         if total > 0:
                             percent = int(done * 100 / total)
                             if percent >= last_percent + 5:
@@ -399,6 +407,8 @@ class SimplePackageManager:
                                     print(f"\rПрогресс: {percent:3d}% ({done}/{total} байт)", end="", flush=True)
                                 elif percent >= 25 and percent % 25 < 5:
                                     print(f"  {percent}%")
+                    handle.flush()
+                    os.fsync(handle.fileno())
                 if total and done < total and not response.headers.get("content-encoding"):
                     raise ValueError(f"загружено {done} из {total} байт")
             if sys.stdout.isatty():
