@@ -110,8 +110,44 @@ user_home() {
     esac
 }
 
+# apt-get и dpkg держат блокировку на время работы. Если рядом идёт
+# обновление, лучше подождать, чем показать пользователю «Could not get lock».
+wait_for_apt_lock() {
+    have fuser || return 0
+    local attempt busy
+    for attempt in $(seq 1 30); do
+        busy="$(fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock \
+            /var/cache/apt/archives/lock 2>/dev/null | tr -s '[:space:]' ' ' || true)"
+        if [ -z "${busy// /}" ]; then
+            return 0
+        fi
+        if [ "$attempt" -eq 1 ]; then
+            info "[..] Менеджер пакетов занят, ждём освобождения (до 150 с)…"
+        fi
+        sleep 5
+    done
+    warn "блокировка dpkg не снята; apt-get может завершиться с ошибкой"
+}
+
 apt_get() {
+    wait_for_apt_lock
     DEBIAN_FRONTEND=noninteractive apt-get "$@"
+}
+
+# Перед распаковкой и установкой проверяем, что диск не заполнен: иначе
+# пользователь увидит ошибку tar/apt уже после начала работы.
+require_free_space() {
+    local path="${1:-/}" need_mb="${2:-256}" free_kb
+    free_kb="$(df -Pk "$path" 2>/dev/null | awk 'NR==2 {print $4}')"
+    case "$free_kb" in
+        ''|*[!0-9]*)
+            warn "не удалось проверить свободное место в $path"
+            return 0
+            ;;
+    esac
+    if [ "$free_kb" -lt $((need_mb * 1024)) ]; then
+        die "недостаточно места в $path: нужно не меньше ${need_mb} МиБ"
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -267,6 +303,7 @@ install_apt() {
 install_spi_package() {
     local target="$1"
     require_root
+    require_free_space /var 256
     info "[SPI] Установка $target..."
     python3 "$SPM" install "$target" || die "установка через SPI не удалась"
 }
@@ -276,6 +313,7 @@ install_alien() {
     require_root
     [ -f "$file" ] || die "файл не найден: $file"
     file="$(realpath -- "$file")" || die "не удалось определить путь к $file"
+    require_free_space "${TMPDIR:-/tmp}" 128
     ensure_alien
     info "[Alien] Установка $file..."
     work="$(mktemp -d)" || die "не удалось создать временный каталог"
@@ -407,6 +445,21 @@ validate_links_within() {
     done < <(find "$root" -type l -print0 2>/dev/null)
 }
 
+# Жёсткая ссылка внутри архива может указывать на файл вне каталога
+# приложения (например, /etc/shadow). tar обычно отклоняет такие архивы сам,
+# но проверяем и результат распаковки: у файла не должно быть ссылок наружу.
+validate_hardlinks_within() {
+    local root="$1" file inode links inside
+    while IFS= read -r -d '' file; do
+        inode="$(stat -c '%i' "$file" 2>/dev/null)" || continue
+        links="$(stat -c '%h' "$file" 2>/dev/null)" || continue
+        inside="$(find "$root" -xdev -inum "$inode" -print 2>/dev/null | wc -l)"
+        if [ "$inside" -lt "$links" ]; then
+            die "архив содержит жёсткую ссылку за пределы каталога; установка отклонена"
+        fi
+    done < <(find "$root" -type f -links +1 -print0 2>/dev/null)
+}
+
 install_archive() {
     local archive="$1"
     local temp_dir conf base app_dir staging
@@ -415,6 +468,7 @@ install_archive() {
 
     require_root
     [ -f "$archive" ] || die "файл не найден: $archive"
+    require_free_space / 256
 
     temp_dir="$(mktemp -d)" || die "не удалось создать временный каталог"
     TEMP_DIRS+=("$temp_dir")
@@ -452,6 +506,7 @@ install_archive() {
     fi
 
     validate_links_within "$base"
+    validate_hardlinks_within "$base"
 
     [ -f "$base/$BIN_PATH" ] || die "BIN_PATH указывает на несуществующий файл: $BIN_PATH"
     if [ -n "$DESKTOP_FILE" ] && [ ! -f "$base/$DESKTOP_FILE" ]; then
@@ -927,6 +982,154 @@ run_program() {
 # Help
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Doctor
+# ---------------------------------------------------------------------------
+
+DOCTOR_WARN=0
+DOCTOR_FAIL=0
+
+doctor_line() {
+    local status="$1" name="$2" detail="${3:-}"
+    case "$status" in
+        ok)   printf '  %b[OK]%b   %-14s %s\n' "$GREEN" "$NC" "$name" "$detail" ;;
+        warn) printf '  %b[!]%b    %-14s %s\n' "$YELLOW" "$NC" "$name" "$detail" ;;
+        fail) printf '  %b[x]%b    %-14s %s\n' "$RED" "$NC" "$name" "$detail" ;;
+    esac
+    case "$status" in
+        warn) DOCTOR_WARN=$((DOCTOR_WARN + 1)) ;;
+        fail) DOCTOR_FAIL=$((DOCTOR_FAIL + 1)) ;;
+    esac
+}
+
+doctor() {
+    DOCTOR_WARN=0
+    DOCTOR_FAIL=0
+    local tool detail repo_dir repo_list repo_url host count registry free_kb free_h busy
+
+    printf '%b\n' "${BLUE}SPI doctor${NC} — $VERSION"
+    printf '%s\n' "Проверка окружения, сети, места на диске и источника пакетов."
+    printf '\n'
+
+    if [ "$(id -u)" -eq 0 ]; then
+        doctor_line ok "root" "команды установки доступны"
+    else
+        doctor_line warn "root" "не root: установка запросит sudo"
+    fi
+
+    if [ -r /etc/os-release ]; then
+        local os_name os_id os_like
+        os_name="$(awk -F= '/^PRETTY_NAME=/{sub(/^PRETTY_NAME=/, ""); gsub(/^"|"$/, ""); print; exit}' /etc/os-release)"
+        os_id="$(awk -F= '/^ID=/{sub(/^ID=/, ""); gsub(/^"|"$/, ""); print; exit}' /etc/os-release)"
+        os_like="$(awk -F= '/^ID_LIKE=/{sub(/^ID_LIKE=/, ""); gsub(/^"|"$/, ""); print; exit}' /etc/os-release)"
+        doctor_line ok "дистрибутив" "${os_name:-${os_id:-неизвестно}}"
+        case " $os_id $os_like " in
+            *debian*|*ubuntu*) ;;
+            *) doctor_line warn "apt" "нужен Debian-подобный дистрибутив" ;;
+        esac
+    else
+        doctor_line warn "дистрибутив" "/etc/os-release не найден"
+    fi
+
+    for tool in apt-get dpkg python3; do
+        if have "$tool"; then
+            doctor_line ok "$tool" "$(command -v "$tool")"
+        else
+            doctor_line fail "$tool" "не найден; установка deb невозможна"
+        fi
+    done
+
+    for tool in flatpak distrobox alien pkexec sudo; do
+        if have "$tool"; then
+            doctor_line ok "$tool" "$(command -v "$tool")"
+            continue
+        fi
+        case "$tool" in
+            flatpak)   detail="не установлен: Flatpak-приложения недоступны" ;;
+            distrobox) detail="не установлен: Fedora/Arch-контейнеры недоступны" ;;
+            alien)     detail="не установлен: .rpm не конвертируется" ;;
+            *)         detail="не найден: магазин запускайте от root" ;;
+        esac
+        doctor_line warn "$tool" "$detail"
+    done
+
+    if have fuser; then
+        busy="$(fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock \
+            /var/cache/apt/archives/lock 2>/dev/null | tr -s '[:space:]' ' ' || true)"
+        busy="${busy# }"
+        if [ -n "$busy" ]; then
+            doctor_line warn "dpkg" "менеджер пакетов занят (PID: $busy)"
+        else
+            doctor_line ok "dpkg" "блокировка свободна"
+        fi
+    fi
+
+    free_kb="$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')"
+    free_h="$(df -Ph / 2>/dev/null | awk 'NR==2 {print $4}')"
+    case "$free_kb" in
+        ''|*[!0-9]*)
+            doctor_line warn "место" "не удалось определить свободное место в /"
+            ;;
+        *)
+            if [ "$free_kb" -lt 102400 ]; then
+                doctor_line fail "место" "меньше 100 МиБ в / ($free_h)"
+            elif [ "$free_kb" -lt 1048576 ]; then
+                doctor_line warn "место" "меньше 1 ГиБ в / ($free_h)"
+            else
+                doctor_line ok "место" "$free_h свободно в /"
+            fi
+            ;;
+    esac
+
+    repo_dir="${SPI_REPO_DIR:-/etc/spi/repo}"
+    repo_list="$repo_dir/packages.txt"
+    if [ -f "$repo_list" ]; then
+        count="$(awk -F'|' 'NF >= 2 && $1 !~ /^#/ {n++} END {print n+0}' "$repo_list")"
+        doctor_line ok "репозиторий" "пакетов: $count ($repo_list)"
+    else
+        doctor_line warn "репозиторий" "нет $repo_list; выполните sudo spi repo-update"
+    fi
+
+    repo_url="${SPI_REPO_URL:-}"
+    if [ -z "$repo_url" ] && [ -f "$repo_dir/repo.url" ]; then
+        repo_url="$(awk 'NF && $1 !~ /^#/ {print; exit}' "$repo_dir/repo.url")"
+    fi
+    [ -n "$repo_url" ] || repo_url="https://github.com/Kolyadual/spi/releases/download/spi/packages.txt"
+    host="${repo_url#*://}"
+    host="${host%%/*}"
+    if [ -n "$host" ] && getent hosts "$host" >/dev/null 2>&1; then
+        doctor_line ok "сеть" "$host резолвится"
+    else
+        doctor_line fail "сеть" "$host не резолвится (проверьте DNS)"
+    fi
+
+    registry="${SPI_STATE_DIR:-/var/lib/spi}/installed.tsv"
+    if [ -f "$registry" ]; then
+        count="$(awk -F'\t' 'NF >= 2 {n++} END {print n+0}' "$registry")"
+        doctor_line ok "установки" "записей в реестре: $count"
+    else
+        doctor_line warn "установки" "реестр пока пуст"
+    fi
+
+    if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+        if python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' >/dev/null 2>&1; then
+            doctor_line ok "GUI" "GTK 3 доступен"
+        else
+            doctor_line warn "GUI" "GTK 3 не найден: spi store откроет терминал"
+        fi
+    else
+        doctor_line warn "GUI" "дисплей не найден: spi store откроет терминал"
+    fi
+
+    printf '\n'
+    if [ "$DOCTOR_FAIL" -eq 0 ]; then
+        success "[OK] Ошибок нет: предупреждений $DOCTOR_WARN."
+        return 0
+    fi
+    warn "Ошибок: $DOCTOR_FAIL, предупреждений: $DOCTOR_WARN."
+    return 1
+}
+
 show_help() {
     printf '%b\n' "${BLUE}SPI — System Package Installer ${VERSION}${NC}"
     printf '%s\n' "Универсальный установщик пакетов для Debian/Ubuntu/Mint/ZorinOS и Runget OS."
@@ -967,10 +1170,13 @@ show_help() {
     printf '%s\n' "  spi store json                      Вывести каталог в JSON"
     printf '%s\n' "  spi store search <запрос>           Поиск по каталогу"
     printf '%s\n' "  spi store update                    Обновить список пакетов репозитория"
+    printf '%s\n' "  spi store updates                   Показать доступные обновления"
+    printf '%s\n' "  sudo spi store upgrade              Обновить APT, Flatpak и контейнеры"
     printf '\n'
     printf '%b\n' "${YELLOW}Прочее:${NC}"
     printf '%s\n' "  spi run <программа> [аргументы]       Запустить программу (в т.ч. из контейнера)"
     printf '%s\n' "  sudo spi update                       Обновить APT, Flatpak и контейнеры"
+    printf '%s\n' "  spi doctor                            Проверить окружение, сеть, место и блокировки"
     printf '%s\n' "  spi version                           Показать версию"
     printf '%s\n' "  spi help                              Показать эту справку"
     printf '\n'
@@ -997,6 +1203,9 @@ main() {
     shift || true
 
     case "$command" in
+        doctor|check)
+            doctor
+            ;;
         install)
             local type="${1:-}" target="${2:-}"
             case "$type" in

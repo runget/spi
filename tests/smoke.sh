@@ -425,6 +425,8 @@ check_rc "текстовый режим: настройки" 0 bash -c \
 assert_contains "текстовый режим: адрес списка пакетов" "Адрес списка пакетов"
 check_rc "spi store updates" 0 env $STORE_ENV spi store updates
 assert_not_contains "spi store updates без ошибок" "[!]"
+check_rc "spi doctor" 0 spi doctor
+assert_contains "doctor показывает итог" "Ошибок нет"
 check_rc "spi store tui --text форсирует текст" 0 bash -c \
     "printf '0\n' | env $STORE_ENV spi store tui --text --source spi --no-apt --no-flatpak"
 assert_contains "tui --text показывает меню" "Главное меню"
@@ -576,6 +578,27 @@ check_rc "относительная ссылка за пределы архив
     spi install --archive "$WORK/symlinkapp2.tar.gz"
 assert_contains "сообщение о выходе за пределы" "выходит за пределы архива"
 assert_no_file "приложение с относительной ссылкой не установлено" "/opt/symlinkapp2"
+# Жёсткая ссылка на файл вне архива: tar обычно отклоняет её сам, но
+# проверка не должна пропустить такой архив к установке.
+HARD="$WORK/hardlinkapp"
+mkdir -p "$HARD/bin"
+printf 'APP_NAME=hardlinkapp\nBIN_PATH=bin/x\n' >"$HARD/init.conf"
+printf '#!/bin/sh\necho safe\n' >"$HARD/bin/x"
+python3 - "$HARD" <<'TARLINK'
+import sys
+import tarfile
+
+root = sys.argv[1]
+with tarfile.open(root + ".tar.gz", "w:gz") as archive:
+    archive.add(root + "/init.conf", arcname="init.conf")
+    archive.add(root + "/bin", arcname="bin")
+    link = tarfile.TarInfo("bin/leak")
+    link.type = tarfile.LNKTYPE
+    link.linkname = "/etc/shadow"
+    archive.addfile(link)
+TARLINK
+check_rc "жёсткая ссылка на /etc/shadow отклонена" 1 spi install --archive "$HARD.tar.gz"
+assert_no_file "приложение с жёсткой ссылкой не установлено" "/opt/hardlinkapp"
 
 
 # Обход старой проверки: ссылка считается от корня распаковки, а приложение

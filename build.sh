@@ -67,6 +67,8 @@ install -Dm644 packaging/rdt.1            "$STAGE/usr/share/man/man1/rdt.1"
 install -Dm644 packaging/spi-store.1      "$STAGE/usr/share/man/man1/spi-store.1"
 install -Dm644 packaging/spi-store.desktop \
     "$STAGE/usr/share/applications/spi-store.desktop"
+install -Dm644 packaging/spi.lintian-overrides \
+    "$STAGE/usr/share/lintian/overrides/spi"
 install -Dm644 packaging/icons/org.runget.spi.Store.svg \
     "$STAGE/usr/share/icons/hicolor/scalable/apps/org.runget.spi.Store.svg"
 
