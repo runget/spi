@@ -688,6 +688,9 @@ list_packages() {
 download_package() {
     local target="$1"
     [ -n "$target" ] || usage_die "укажите имя или номер пакета: spi download <пакет>"
+    case "$target" in
+        -*) die "некорректное имя пакета: '$target' (это опция, а не имя)" ;;
+    esac
     python3 "$SPM" download "$target"
 }
 
@@ -749,7 +752,9 @@ run_program() {
 
     for container in spi-yum spi-arch; do
         if container_exists "$container"; then
-            if as_user distrobox enter "$container" -- command -v "$program" >/dev/null 2>&1; then
+            # command — встроенная команда шелла, а distrobox исполняет argv
+            # напрямую, поэтому проверяем наличие через /bin/sh -c.
+            if as_user distrobox enter "$container" -- /bin/sh -c 'command -v "$1"' sh "$program" >/dev/null 2>&1; then
                 info "Запуск $program из $container..."
                 as_user distrobox enter "$container" -- "$program" "$@"
                 return
@@ -841,6 +846,9 @@ main() {
             esac
             [ "$#" -le 2 ] || usage_die "слишком много аргументов: spi install <тип> <цель>"
             [ -n "$target" ] || usage_die "использование: spi install <--apt|--spi|--deb|--yum|--aur|--flatpak|--archive|--driver|--alien> <цель>"
+            case "$target" in
+                -*) usage_die "некорректная цель: '$target' (это опция, а не имя пакета)" ;;
+            esac
             install_package "$type" "$target"
             ;;
         remove)
@@ -856,7 +864,22 @@ main() {
             search_packages "${1:-}"
             ;;
         list)
-            list_packages "${1:-}"
+            case "${1:-}" in
+                --category)
+                    [ -n "${2:-}" ] || usage_die "использование: spi list --category <категория>"
+                    list_packages "$2"
+                    ;;
+                --category=*)
+                    [ -n "${1#--category=}" ] || usage_die "использование: spi list --category <категория>"
+                    list_packages "${1#--category=}"
+                    ;;
+                -*)
+                    usage_die "неизвестный параметр: '$1'"
+                    ;;
+                *)
+                    list_packages "${1:-}"
+                    ;;
+            esac
             ;;
         download)
             download_package "${1:-}"
@@ -888,6 +911,7 @@ main() {
                     update_repo "$2"
                     ;;
                 --url=*)
+                    [ -n "${1#--url=}" ] || usage_die "использование: spi repo-update --url <URL>"
                     update_repo "${1#--url=}"
                     ;;
                 '')
@@ -906,7 +930,12 @@ main() {
             python3 "$STORE" "$@" || exit $?
             ;;
         run)
-            [ -n "${1:-}" ] || usage_die "использование: spi run <программа> [аргументы]"
+            case "${1:-}" in
+                ''|help|--help|-h)
+                    printf '%s\n' "использование: spi run <программа> [аргументы]"
+                    [ -z "${1:-}" ] && exit 2 || exit 0
+                    ;;
+            esac
             run_program "$@"
             ;;
         version|--version|-V)

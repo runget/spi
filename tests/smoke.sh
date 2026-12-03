@@ -157,6 +157,11 @@ assert_contains "list содержит chrome" "chrome"
 check_rc "spi list games" 0 spi list games
 assert_contains "list games содержит lutris" "lutris"
 assert_contains "нумерация сохраняется при фильтре" "5. pegasus-fe"
+check_rc "spi list --category" 0 spi list --category games
+assert_contains "list --category содержит lutris" "lutris"
+check_rc "spi list --category=" 0 spi list --category=games
+assert_contains "list --category= содержит lutris" "lutris"
+check_rc "spi list с неизвестной опцией" 2 spi list --bogus
 check_rc "spi search chrome" 0 spi search chrome
 assert_contains "поиск нашёл chrome" "chrome"
 check_rc "spi search с опцией отклонён" 1 spi search -x
@@ -164,9 +169,14 @@ check_rc "spi install без типа" 2 spi install
 check_rc "spi install без цели" 2 spi install --apt
 check_rc "spi remove без цели" 2 spi remove --apt
 check_rc "spi run без программы" 2 spi run
+check_rc "spi run --help" 0 spi run --help
+assert_contains "справка run" "использование: spi run"
 check_rc "неизвестная команда" 2 spi nosuchcommand
-check_rc "запрет option injection" 1 spi install --apt -y
-assert_contains "сообщение о некорректном имени" "некорректное"
+check_rc "запрет option injection" 2 spi install --apt -y
+assert_contains "сообщение о некорректном имени" "некорректн"
+check_rc "spi install --spi --version отклонён" 2 spi install --spi --version
+check_rc "spi download --version отклонён" 1 spi download --version
+assert_not_contains "версия SPM не печатается" "SPM 4."
 check_rc "spi run локальной команды" 0 spi run true
 
 echo "== SPM и локальный репозиторий =="
@@ -274,6 +284,9 @@ check_rc "spi repo-update --url" 0 \
 check_rc "spi repo-update без URL (env)" 0 \
     env SPI_REPO_DIR="$REPO" SPI_REPO_URL="http://127.0.0.1:$PORT/packages.txt" spi repo-update
 check_rc "spi list с SPI_REPO_DIR" 0 env SPI_REPO_DIR="$REPO" spi list
+check_rc "repo-update --url= пустой отклонён" 2 \
+    env SPI_REPO_DIR="$WORK/norepo2" spi repo-update --url=
+assert_contains "подсказка про --url" "spi repo-update --url"
 check_rc "spi download по номеру" 0 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" spi download 1
 assert_file "spi download сохранил пакет" "$(find "$DL" -maxdepth 1 -name '*.deb' -print -quit)"
@@ -646,6 +659,7 @@ assert_log_contains "alias --spi удаляет несколько пакето�
 check_rc "fake multi remove deb alias" 0 env PATH="$FAKE:$PATH" spi remove --deb pkg-five pkg-six
 assert_log_contains "alias --deb удаляет несколько пакетов" "apt-get remove -y -- pkg-five pkg-six"
 check_rc "fake run из контейнера" 0 env PATH="$FAKE:$PATH" spi run testpkg
+assert_log_contains "наличие программы проверяется через sh -c" "sh -c command -v"
 check_rc "fake flatpak install" 0 env PATH="$FAKE:$PATH" spi install --flatpak org.test.App
 assert_log_contains "flatpak install вызван" "flatpak install --system -y flathub org.test.App"
 check_rc "fake flatpak remove" 0 env PATH="$FAKE:$PATH" spi remove --flatpak org.test.App

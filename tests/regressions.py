@@ -327,7 +327,7 @@ def check_error_handling() -> None:
         binary = "/usr/bin/spi"
     scenarios = [
         (["install", "--apt"], 2),
-        (["install", "--apt", "-y"], 1),
+        (["install", "--apt", "-y"], 2),
         (["remove", "--apt"], 2),
         (["install", "--archive", "/nonexistent/spi-test.tar.gz"], 1),
         (["install", "--flatpak", "../evil"], 1),
