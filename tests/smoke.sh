@@ -602,6 +602,24 @@ check_rc "fake yum remove" 0 env PATH="$FAKE:$PATH" spi remove --yum testpkg
 assert_log_contains "dnf remove вызван" "dnf remove -y -- testpkg"
 check_rc "fake aur remove" 0 env PATH="$FAKE:$PATH" spi remove --aur testpkg
 assert_log_contains "yay -R вызван" "yay -R --noconfirm testpkg"
+
+# K2: удаление контейнерного пакета не должно трогать чужие файлы с тем же именем.
+printf '#!/bin/sh\necho foreign\n' >"/usr/local/bin/notfromspi"
+chmod +x "/usr/local/bin/notfromspi"
+printf '[Desktop Entry]\nName=Foreign\nExec=/usr/local/bin/notfromspi\n' \
+    >"/usr/share/applications/notfromspi.desktop"
+check_rc "fake yum remove чужого имени" 0 env PATH="$FAKE:$PATH" spi remove --yum notfromspi
+assert_file "чужой /usr/local/bin не удалён" "/usr/local/bin/notfromspi"
+assert_file "чужой .desktop не удалён" "/usr/share/applications/notfromspi.desktop"
+rm -f "/usr/local/bin/notfromspi" "/usr/share/applications/notfromspi.desktop"
+
+# А настоящий экспорт distrobox (обёртка + ярлык) удаляться должен.
+printf '#!/bin/sh\ndistrobox enter spi-yum -- spitest "$@"\n' >"/usr/local/bin/spitest"
+printf '[Desktop Entry]\nName=SPI test\nExec=/usr/bin/distrobox enter spi-yum -- spitest %%U\n' \
+    >"/usr/share/applications/spitest.desktop"
+check_rc "fake yum remove своего экспорта" 0 env PATH="$FAKE:$PATH" spi remove --yum spitest
+assert_no_file "обёртка distrobox удалена" "/usr/local/bin/spitest"
+assert_no_file "ярлык distrobox удалён" "/usr/share/applications/spitest.desktop"
 : >"$FAKE_LOG"
 check_rc "fake multi remove apt" 0 env PATH="$FAKE:$PATH" spi remove --apt pkg-one pkg-two
 assert_log_contains "apt-get remove получил оба пакета" "apt-get remove -y -- pkg-one pkg-two"

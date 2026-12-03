@@ -433,23 +433,44 @@ install_package() {
 # Remove
 # ---------------------------------------------------------------------------
 
+# Файл создан distrobox-export (ярлык или обёртка), а не пользователем и не
+# другой программой с тем же именем. Нужен, чтобы remove --yum/--aur не удалял
+# чужие /usr/local/bin/<имя> и *.desktop.
+is_distrobox_export() {
+    local file="$1" target
+    [ -f "$file" ] || return 1
+    if [ -L "$file" ]; then
+        target="$(readlink -f -- "$file" 2>/dev/null)" || return 1
+        case "$target" in
+            */spi-yum/*|*/spi-arch/*|*/distrobox*) return 0 ;;
+        esac
+        return 1
+    fi
+    grep -Eq 'distrobox[[:space:]]+enter|/usr/bin/distrobox|distrobox-export' "$file" 2>/dev/null
+}
+
 remove_exported() {
-    local app="$1" home dir
+    local app="$1" home dir file
 
     validate_name "$app" "имя приложения"
     home="$(user_home)"
 
-    rm -f "$home/.local/bin/$app" "/usr/local/bin/$app" 2>/dev/null || true
+    for file in "$home/.local/bin/$app" "/usr/local/bin/$app"; do
+        [ -e "$file" ] || continue
+        if is_distrobox_export "$file"; then
+            rm -f -- "$file" 2>/dev/null || true
+        fi
+    done
 
     for dir in "$home/.local/share/applications" "/usr/local/share/applications" "/usr/share/applications"; do
         [ -d "$dir" ] || continue
         # Удаляем только ярлыки, которые действительно относятся к приложению:
-        # совпадение имени файла или Exec=.../app. Широкий шаблон *app* удалял
-        # бы чужие ярлыки (например, «git» -> «giggle.desktop»).
+        # совпадение имени файла или Exec=.../app, и только если это экспорт
+        # distrobox, а не чужой ярлык с таким же именем.
         while IFS= read -r -d '' file; do
             local base
             base="$(basename -- "$file")"
-            if [ "$base" = "$app.desktop" ] || [ "$base" = "${app}-exported.desktop" ] \
+            if { [ "$base" = "$app.desktop" ] || [ "$base" = "${app}-exported.desktop" ] \
                 || awk -v app="$app" '
                     /^Exec=/ {
                         line = $0
@@ -460,7 +481,7 @@ remove_exported() {
                         if (binary == app) found = 1
                     }
                     END { exit(found ? 0 : 1) }
-                ' "$file" 2>/dev/null; then
+                ' "$file" 2>/dev/null; } && is_distrobox_export "$file"; then
                 rm -f -- "$file"
             fi
         done < <(find "$dir" -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null)
