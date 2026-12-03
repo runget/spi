@@ -348,6 +348,38 @@ def check_tui_unicode_key() -> None:
         fail("read_key не вернул -1 при отсутствии ввода")
 
 
+def check_gui_update_queue() -> None:
+    """Очередь обновлений останавливается на ошибке и не теряет задания."""
+    from spi_store.gui.window import StoreWindow
+
+    first = object()
+    second = object()
+    queue = [first, second]
+    if StoreWindow._next_update_operation(queue, True) is not first:
+        fail("очередь не отдала первую операцию")
+    if queue != [second]:
+        fail("очередь потеряла оставшиеся операции: %r" % queue)
+    if StoreWindow._next_update_operation(queue, False) is not None:
+        fail("после ошибки очередь продолжилась")
+    if queue:
+        fail("после ошибки очередь не очищена")
+    if StoreWindow._next_update_operation([], True) is not None:
+        fail("пустая очередь вернула операцию")
+
+
+def check_gui_operation_app() -> None:
+    """Приложение привязывается к операции, а не к окну."""
+    import inspect
+
+    from spi_store.gui.window import StoreWindow
+
+    parameters = inspect.signature(StoreWindow._start_operation).parameters
+    if "app" not in parameters:
+        fail("_start_operation не принимает приложение операции")
+    if "_operation_app" in StoreWindow.__init__.__code__.co_names:
+        fail("окно снова хранит одно приложение на все операции")
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -402,6 +434,8 @@ CHECKS = {
     "catalogue-load-once": check_catalogue_load_once,
     "icons-shutdown": check_icons_shutdown,
     "tui-unicode-key": check_tui_unicode_key,
+    "gui-update-queue": check_gui_update_queue,
+    "gui-operation-app": check_gui_operation_app,
     "error-handling": check_error_handling,
 }
 

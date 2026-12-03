@@ -84,7 +84,6 @@ class StoreWindow(Gtk.ApplicationWindow):
         self._search_entry: Optional[Gtk.SearchEntry] = None
         self._loading = False
         self._update_queue: List[commands.Operation] = []
-        self._operation_app: Optional[App] = None
         self._progress_dialog = None
         self._progress_bar = None
         self._progress_view = None
@@ -649,8 +648,7 @@ class StoreWindow(Gtk.ApplicationWindow):
         if app is None or app.installed:
             return
         operation = commands.install_app(app)
-        self._operation_app = app
-        self._start_operation(operation)
+        self._start_operation(operation, app)
 
     def _on_remove(self) -> None:
         app = self.current_app
@@ -718,8 +716,13 @@ class StoreWindow(Gtk.ApplicationWindow):
         operations = extra_catalogue.update_operations(self.updates)
         if not operations:
             return
+        # Очередь ставим только если первая операция действительно стартовала:
+        # иначе она запустится после чужой операции, которую пользователь
+        # не подтверждал.
+        if not self._start_operation(operations[0]):
+            self._update_queue = []
+            return
         self._update_queue = operations[1:]
-        self._start_operation(operations[0])
 
     # ------------------------------------------------------------------
     # Главное меню
@@ -912,11 +915,10 @@ class StoreWindow(Gtk.ApplicationWindow):
     # Операции
     # ------------------------------------------------------------------
 
-    def _start_operation(self, operation: commands.Operation) -> None:
+    def _start_operation(self, operation: commands.Operation, app: Optional[App] = None) -> bool:
         if self.runner.current is not None and not self.runner.current.finished:
             self.set_status("[!] Дождитесь окончания текущей операции", "warn")
-            self._operation_app = None
-            return
+            return False
         task = self.runner.start(
             operation.title,
             operation.argv,
@@ -925,15 +927,19 @@ class StoreWindow(Gtk.ApplicationWindow):
         )
         if task is None:
             self.set_status("[!] Не удалось запустить операцию", "err")
-            return
+            return False
         if task.error:
             self.show_error(task.error)
-            return
+            return False
+        # Приложение — свойство конкретной операции, а не окна: две подряд
+        # запущенные операции не должны перепутать владельца.
+        task.app = app
         self._show_progress(task)
         self.progress.set_fraction(0.0)
         self.progress.set_text(operation.title)
         self.set_status("%s…" % operation.title)
         self.append_journal("$ %s" % " ".join(operation.argv))
+        return True
 
     def _show_progress(self, operation: Operation) -> None:
         if getattr(self, "_progress_dialog", None) is not None:
@@ -999,28 +1005,58 @@ class StoreWindow(Gtk.ApplicationWindow):
         if self._progress_bar is not None:
             self._progress_bar.set_fraction(1.0 if operation.ok() else 0.0)
             self._progress_bar.set_text("готово" if operation.ok() else "ошибка")
-        if operation.ok():
-            self._record_resolved_deb(operation.lines)
-        self._operation_app = None
+        app = getattr(operation, "app", None)
+        lines = list(operation.lines)
+        self.set_status("[..] Обновление состояния…")
+
+        def worker() -> None:
+            # dpkg-query/flatpak/dpkg-deb не должны блокировать главный поток.
+            try:
+                if operation.ok() and app is not None:
+                    self._record_resolved_deb(app, lines)
+                if self.index is not None:
+                    self.index.refresh()
+            finally:
+                GLib.idle_add(self._operation_refreshed, operation)
+
+        threading.Thread(target=worker, name="spi-store-refresh", daemon=True).start()
+
+    @staticmethod
+    def _next_update_operation(queue: List[commands.Operation], ok: bool):
+        """Следующая операция очереди обновлений или None.
+
+        После неудачи очередь очищается: продолжать обновление остальных
+        пакетов без ведома пользователя нельзя.
+        """
+        if not ok:
+            queue.clear()
+            return None
+        if not queue:
+            return None
+        return queue.pop(0)
+
+    def _operation_refreshed(self, operation) -> bool:
+        if self._destroyed:
+            return False
         if self.index is not None:
-            self.index.refresh()
-            for app in self.catalog.apps:
-                app.installed = self.index.is_installed(app)
+            for item in self.catalog.apps:
+                item.installed = self.index.is_installed(item)
         self._reload_archives()
         self._rebuild_sidebar()
         self._rebuild_grid()
         if self.view == "updates":
             self._load_updates()
-        if self._update_queue:
-            self._start_operation(self._update_queue.pop(0))
+        following = self._next_update_operation(self._update_queue, operation.ok())
+        if following is not None:
+            self._start_operation(following)
+        return False
 
     # ------------------------------------------------------------------
     # Служебное
     # ------------------------------------------------------------------
 
-    def _record_resolved_deb(self, lines: List[str]) -> None:
+    def _record_resolved_deb(self, app, lines: List[str]) -> None:
         """Запоминает точное имя deb-пакета после установки из SPI."""
-        app = self._operation_app
         if app is None or app.source != SOURCE_SPI or self.index is None:
             return
         path = None
