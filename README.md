@@ -502,6 +502,7 @@ drivers.txt          список драйверов
 packaging/           control, postinst, conffiles, changelog, copyright, man (spi.1, rdt.1, spi-store.1)
 packaging/icons/     иконка приложения для графического режима
 docs/screenshots/    снимки окна магазина
+archive/             пакеты прошлых выпусков (не поддерживаются)
 index.html           страница сборки со снимками
 build.sh             сборка deb
 tests/smoke.sh       функциональные тесты в контейнере
