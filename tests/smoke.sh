@@ -301,6 +301,11 @@ check_rc "spi cleanup без TTY" 1 env SPI_DOWNLOAD_DIR="$DL" spi cleanup
 assert_contains "подсказка --yes" "--yes"
 check_rc "spi cleanup --yes" 0 env SPI_DOWNLOAD_DIR="$DL" spi cleanup --yes
 assert_no_file "кэш очищен" "$GOOD_DEB"
+check_rc "spi cleanup с лишним аргументом отклонён" 2 \
+    env SPI_DOWNLOAD_DIR="$DL" spi cleanup --force
+assert_contains "cleanup: сообщение о параметре" "неизвестный параметр"
+check_rc "spi cleanup --yes с лишним аргументом отклонён" 2 \
+    env SPI_DOWNLOAD_DIR="$DL" spi cleanup --yes extra
 
 echo "== SPI Store =="
 STORE_STATE="$WORK/store-state"
@@ -391,6 +396,9 @@ check_rc "spi store --search" 0 env $STORE_ENV spi store --search good --source 
 assert_contains "поиск в магазине нашёл пакет" "good"
 check_rc "spi store --json" 0 env $STORE_ENV spi store --json --source spi --no-apt --no-flatpak
 assert_contains "json содержит имя пакета" "\"name\": \"good\""
+check_rc "spi store search без совпадений" 0 env $STORE_ENV spi store search zzzz-nope --source spi --no-apt --no-flatpak
+assert_contains "пустой поиск сообщает об этом" "Ничего не найдено"
+check_rc "spi store list с пустой категорией" 0 env $STORE_ENV spi store list --source spi --category nosuch --no-apt --no-flatpak
 check_rc "spi store --json валиден" 0 env $STORE_ENV sh -c \
     "spi store --json --source spi --no-apt --no-flatpak | python3 -c 'import json,sys; json.load(sys.stdin)'"
 check_rc "spi store без TTY завершается" 0 bash -c \
@@ -450,9 +458,13 @@ assert_eq "симлинк создан" "$(readlink -f /usr/local/bin/helloapp)"
 run /usr/local/bin/helloapp
 assert_contains "приложение запускается" "hello-from-archive"
 assert_no_file "init.conf не исполнялся" "/tmp/spi-pwned"
+assert_file "манифест установленных файлов" "/opt/helloapp/.spi-installed"
+assert_file "иконка установлена" "/usr/share/pixmaps/icon.png"
 check_rc "удаление архива" 0 spi remove --archive helloapp
 assert_no_file "каталог /opt удалён" "/opt/helloapp"
 assert_no_file "симлинк удалён" "/usr/local/bin/helloapp"
+assert_no_file "ярлык удалён" "/usr/share/applications/hello.desktop"
+assert_no_file "иконка удалена" "/usr/share/pixmaps/icon.png"
 
 NEST="$WORK/nest"
 mkdir -p "$NEST/nested/bin"
@@ -461,11 +473,47 @@ printf '#!/bin/sh\necho nested\n' >"$NEST/nested/bin/hello"
 chmod +x "$NEST/nested/bin/hello"
 printf 'x\n' >"$NEST/nested/setuidfile"
 chmod 4755 "$NEST/nested/setuidfile"
+mkdir -p "$NEST/nested/shared"
+chmod 2775 "$NEST/nested/shared"
 tar -czf "$WORK/nested.tar.gz" -C "$NEST" nested
 check_rc "вложенный init.conf найден" 0 spi install --archive "$WORK/nested.tar.gz"
 assert_file "вложенное приложение установлено" "/opt/nestedapp/bin/hello"
 assert_eq "setuid-бит снят" "$(stat -c %a /opt/nestedapp/setuidfile)" "755"
+assert_eq "setgid с каталога снят" "$(stat -c %a /opt/nestedapp/shared)" "775"
 check_rc "удаление вложенного архива" 0 spi remove --archive nestedapp
+
+# Точка-точка в имени файла — обычное имя, а не path traversal.
+DOTS="$WORK/dotsapp"
+mkdir -p "$DOTS/bin"
+printf 'APP_NAME=dotsapp\nBIN_PATH=bin/app..x  # обычный файл\n' >"$DOTS/init.conf"
+printf '#!/bin/sh\necho dots\n' >"$DOTS/bin/app..x"
+chmod +x "$DOTS/bin/app..x"
+tar -czf "$WORK/dotsapp.tar.gz" -C "$DOTS" .
+check_rc "архив с .. в имени файла и inline-комментарием" 0 \
+    spi install --archive "$WORK/dotsapp.tar.gz"
+assert_file "файл с .. установлен" "/opt/dotsapp/bin/app..x"
+check_rc "удаление архива с .." 0 spi remove --archive dotsapp
+
+# Одинаковый .desktop у двух приложений: второй не должен затирать первый.
+for name in firstapp secondapp; do
+    mkdir -p "$WORK/$name/bin"
+    printf 'APP_NAME=%s\nBIN_PATH=bin/run\nDESKTOP_FILE=shared.desktop\n' "$name" \
+        >"$WORK/$name/init.conf"
+    printf '#!/bin/sh\ntrue\n' >"$WORK/$name/bin/run"
+    chmod +x "$WORK/$name/bin/run"
+    printf '[Desktop Entry]\nName=%s\nExec=%s\n' "$name" "$name" \
+        >"$WORK/$name/shared.desktop"
+    tar -czf "$WORK/$name.tar.gz" -C "$WORK/$name" .
+done
+check_rc "первый архив с общим ярлыком" 0 spi install --archive "$WORK/firstapp.tar.gz"
+check_rc "общий ярлык у второго приложения отклонён" 1 \
+    spi install --archive "$WORK/secondapp.tar.gz"
+assert_contains "сообщение о чужом ярлыке" "уже принадлежит другому приложению"
+check_rc "удаление первого приложения" 0 spi remove --archive firstapp
+assert_no_file "общий ярлык удалён вместе с владельцем" "/usr/share/applications/shared.desktop"
+check_rc "второй архив ставится после освобождения ярлыка" 0 \
+    spi install --archive "$WORK/secondapp.tar.gz"
+check_rc "удаление второго приложения" 0 spi remove --archive secondapp
 
 BAD="$WORK/badapp"
 mkdir -p "$BAD/bin"
@@ -551,6 +599,9 @@ check_rc "spi drivers-list" 0 env SPI_DRIVER_URL="file://$WORK/drivers.txt" spi 
 check_rc "spi install --driver" 0 env SPI_DRIVER_URL="file://$WORK/drivers.txt" spi install --driver test
 check_rc "неизвестный драйвер" 1 env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt install nosuch
 check_rc "некорректное имя драйвера" 1 env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt install ../x
+check_rc "rdt install с лишним аргументом отклонён" 2 \
+    env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt install nvidia extra
+check_rc "rdt list с аргументом отклонён" 2 env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt list extra
 
 echo "== Не-root сценарии =="
 if ! id tester >/dev/null 2>&1; then
@@ -757,7 +808,7 @@ for regression in repo-url cleanup-no-shell archive-catalogue catalog-stats \
     flatpak-parsing flatpak-updates downloaded-path flatpak-scope \
     spi-installed-heuristics ops-env ops-queue catalog-dedup \
     catalogue-load-once icons-shutdown tui-unicode-key gui-update-queue \
-    gui-operation-app error-handling; do
+    gui-operation-app flatpak-category error-handling; do
     check_rc "regression: $regression" 0 python3 tests/regressions.py "$regression"
 done
 

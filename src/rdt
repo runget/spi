@@ -34,7 +34,9 @@ need_root() {
 fetch_db() {
     local tmp valid=0
 
-    tmp="$(mktemp /tmp/spi-drivers.XXXXXX)" || die "не удалось создать временный файл"
+    tmp="$(mktemp "${TMPDIR:-/tmp}/spi-drivers.XXXXXX" 2>/dev/null)" \
+        || tmp="$(mktemp /tmp/spi-drivers.XXXXXX)" \
+        || die "не удалось создать временный файл"
     TEMP_DB="$tmp"
 
     if curl -fsSL --connect-timeout 15 --max-time 60 "$DB_URL" -o "$tmp" 2>/dev/null \
@@ -112,6 +114,10 @@ install_driver() {
     done
 
     printf '[..] Установка драйверов для %s: %s\n' "$driver" "$packages"
+    # Без update списки пакетов могут быть устаревшими, и apt не найдёт
+    # свежий драйвер. Недоступная сеть не должна ломать установку из кэша.
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq \
+        || warn "не удалось обновить списки пакетов; продолжаю с текущими"
     DEBIAN_FRONTEND=noninteractive apt-get install -y -- "${pkg_list[@]}" \
         || die "apt-get не смог установить пакеты для $driver"
     printf '[OK] Готово.\n'
@@ -138,10 +144,14 @@ EOF
 
 case "${1:-}" in
     list)
+        [ "$#" -eq 1 ] || { printf '[!] использование: rdt list\n' >&2; exit 2; }
         list_drivers
         ;;
     install)
-        [ -n "${2:-}" ] || { show_help >&2; exit 2; }
+        if [ "$#" -ne 2 ] || [ -z "${2:-}" ]; then
+            printf '[!] использование: rdt install <драйвер>\n' >&2
+            exit 2
+        fi
         install_driver "$2"
         ;;
     version|--version|-V)

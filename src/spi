@@ -40,6 +40,11 @@ cleanup_temp_dirs() {
     done
 }
 trap cleanup_temp_dirs EXIT
+# При завершении по сигналу тоже убираем временные каталоги: EXIT-ловушка
+# срабатывает только если шелл реально выходит.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 info()    { printf '%b\n' "${BLUE}[SPI]${NC} $*"; }
 success() { printf '%b\n' "${GREEN}$*${NC}"; }
@@ -69,19 +74,40 @@ validate_name() {
 }
 
 as_user() {
-    if [ -n "$SPI_RUN_USER" ]; then
-        sudo -u "$SPI_RUN_USER" -H "$@"
-    else
+    if [ -z "$SPI_RUN_USER" ]; then
         "$@"
+        return
+    fi
+    # sudo -H выставляет HOME, но не XDG_RUNTIME_DIR/DISPLAY: без них
+    # rootless podman/distrobox не находит сокет, а GUI не открывает окно.
+    local runtime="" uid
+    local -a env_args=()
+    uid="$(id -u "$SPI_RUN_USER" 2>/dev/null || true)"
+    if [ -n "$uid" ] && [ -d "/run/user/$uid" ]; then
+        runtime="/run/user/$uid"
+        env_args+=("XDG_RUNTIME_DIR=$runtime")
+    fi
+    [ -n "${DISPLAY:-}" ] && env_args+=("DISPLAY=$DISPLAY")
+    [ -n "${WAYLAND_DISPLAY:-}" ] && env_args+=("WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
+    if [ "${#env_args[@]}" -gt 0 ]; then
+        sudo -u "$SPI_RUN_USER" -H env "${env_args[@]}" "$@"
+    else
+        sudo -u "$SPI_RUN_USER" -H "$@"
     fi
 }
 
 user_home() {
+    local home=""
     if [ -n "$SPI_RUN_USER" ]; then
-        getent passwd "$SPI_RUN_USER" | cut -d: -f6
+        home="$(getent passwd "$SPI_RUN_USER" 2>/dev/null | cut -d: -f6)"
     else
-        printf '%s\n' "${HOME:-/root}"
+        home="${HOME:-}"
     fi
+    # Пустой или корневой home опасен: "$home/.local/bin/$app" превратился бы
+    # в "/.local/bin/$app". Лучше не возвращать ничего, чем угадывать.
+    case "$home" in
+        /?*) printf '%s\n' "$home" ;;
+    esac
 }
 
 apt_get() {
@@ -281,6 +307,11 @@ parse_init_conf() {
         key="${key//[[:space:]]/}"
         value="${value#"${value%%[![:space:]]*}"}"
         value="${value%"${value##*[![:space:]]}"}"
+        # Inline-комментарий: BIN_PATH=bin/app   # пояснение
+        if [[ "$value" =~ [[:space:]]# ]]; then
+            value="${value%%[[:space:]]#*}"
+            value="${value%"${value##*[![:space:]]}"}"
+        fi
         case "$value" in
             \"*\") value="${value#\"}"; value="${value%\"}" ;;
             \'*\') value="${value#\'}"; value="${value%\'}" ;;
@@ -298,7 +329,11 @@ validate_relative_path() {
     local path="$1" what="$2"
     [ -n "$path" ] || die "в init.conf не задан $what"
     case "$path" in
-        /*|*..*|*$'\n'*) die "некорректный $what: '$path'" ;;
+        /*|*$'\n'*) die "некорректный $what: '$path'" ;;
+    esac
+    # Запрещён именно компонент "..", а не подстрока: bin/foo..bar — обычное имя.
+    case "/$path/" in
+        */../*) die "некорректный $what: '$path'" ;;
     esac
 }
 
@@ -325,6 +360,7 @@ validate_links_within() {
 install_archive() {
     local archive="$1"
     local temp_dir conf base app_dir staging
+    local desktop_target="" icon_target="" manifest source
     local -a found
 
     require_root
@@ -347,7 +383,7 @@ install_archive() {
     else
         mapfile -t found < <(find "$temp_dir" -mindepth 2 -maxdepth 3 -name init.conf -type f 2>/dev/null)
         if [ "${#found[@]}" -ne 1 ]; then
-            die "в архиве должен быть ровно один init.conf (в корне или на один уровень глубже)"
+            die "в архиве должен быть ровно один init.conf (в корне, на уровень или два глубже)"
         fi
         conf="${found[0]}"
         base="$(dirname "$conf")"
@@ -383,6 +419,24 @@ install_archive() {
         warn "$app_dir уже существует и будет заменён"
     fi
 
+    # Ярлык и иконка лежат вне каталога приложения, поэтому до установки
+    # проверяем, что они не принадлежат другому приложению: иначе одно
+    # приложение молча затирает ярлык другого.
+    if [ -n "$DESKTOP_FILE" ] && [ ! -L "$base/$DESKTOP_FILE" ]; then
+        desktop_target="/usr/share/applications/$(basename "$DESKTOP_FILE")"
+        source="$base/$DESKTOP_FILE"
+        if ! archive_owns_target "$desktop_target" "$source" "$app_dir"; then
+            die "ярлык $desktop_target уже принадлежит другому приложению; удалите его или переименуйте DESKTOP_FILE"
+        fi
+    fi
+    if [ -n "$ICON_PATH" ] && [ -f "$base/$ICON_PATH" ] && [ ! -L "$base/$ICON_PATH" ]; then
+        icon_target="/usr/share/pixmaps/$(basename "$ICON_PATH")"
+        source="$base/$ICON_PATH"
+        if ! archive_owns_target "$icon_target" "$source" "$app_dir"; then
+            die "иконка $icon_target уже принадлежит другому приложению; удалите её или переименуйте ICON_PATH"
+        fi
+    fi
+
     info "[Archive] Установка $APP_NAME в $app_dir..."
     staging="${app_dir}.spi-new.$$"
     rm -rf -- "$staging"
@@ -392,7 +446,7 @@ install_archive() {
     # Повторная проверка уже на месте установки: ссылка, законная внутри
     # распакованного дерева, после смены глубины может указывать наружу.
     validate_links_within "$staging"
-    find "$staging" -type f -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
+    find "$staging" \( -type f -o -type d \) -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
     chmod +x "$staging/$BIN_PATH" || die "не удалось сделать $BIN_PATH исполняемым"
     rm -rf -- "$app_dir" || die "не удалось заменить $app_dir"
     mv -- "$staging" "$app_dir" || die "не удалось переместить приложение в $app_dir"
@@ -400,17 +454,39 @@ install_archive() {
     ln -sfn "$app_dir/$BIN_PATH" "/usr/local/bin/$APP_NAME" \
         || die "не удалось создать ссылку /usr/local/bin/$APP_NAME"
 
-    if [ -n "$DESKTOP_FILE" ] && [ ! -L "$app_dir/$DESKTOP_FILE" ]; then
-        install -Dm644 "$app_dir/$DESKTOP_FILE" "/usr/share/applications/$(basename "$DESKTOP_FILE")" \
+    if [ -n "$desktop_target" ]; then
+        install -Dm644 "$app_dir/$DESKTOP_FILE" "$desktop_target" \
             || die "не удалось установить .desktop файл"
         have update-desktop-database && update-desktop-database >/dev/null 2>&1 || true
     fi
 
-    if [ -n "$ICON_PATH" ] && [ -f "$app_dir/$ICON_PATH" ] && [ ! -L "$app_dir/$ICON_PATH" ]; then
-        install -Dm644 "$app_dir/$ICON_PATH" "/usr/share/pixmaps/$(basename "$ICON_PATH")" 2>/dev/null || true
+    if [ -n "$icon_target" ]; then
+        install -Dm644 "$app_dir/$ICON_PATH" "$icon_target" 2>/dev/null || true
     fi
 
+    # Манифест: что именно мы создали вне /opt/<app>. По нему remove --archive
+    # убирает своё и не трогает чужие ярлыки с тем же именем файла.
+    manifest="$app_dir/.spi-installed"
+    {
+        printf '%s\n' "/usr/local/bin/$APP_NAME"
+        if [ -n "$desktop_target" ]; then printf '%s\n' "$desktop_target"; fi
+        if [ -n "$icon_target" ]; then printf '%s\n' "$icon_target"; fi
+    } > "$manifest" || warn "не удалось записать манифест $manifest"
+    chmod 644 "$manifest" 2>/dev/null || true
+
     success "[Archive] $APP_NAME успешно установлен."
+}
+
+# Внешний файл (ярлык, иконка) можно занять, если его нет, если он записан
+# в манифесте этого же приложения или совпадает с новым содержимым.
+archive_owns_target() {
+    local target="$1" source="$2" app_dir="$3" manifest="$3/.spi-installed"
+    [ -e "$target" ] || return 0
+    [ -L "$target" ] && return 1
+    if [ -f "$manifest" ] && grep -qxF -- "$target" "$manifest" 2>/dev/null; then
+        return 0
+    fi
+    cmp -s -- "$source" "$target"
 }
 
 install_package() {
@@ -451,18 +527,23 @@ is_distrobox_export() {
 
 remove_exported() {
     local app="$1" home dir file
+    local -a binaries dirs
 
     validate_name "$app" "имя приложения"
     home="$(user_home)"
 
-    for file in "$home/.local/bin/$app" "/usr/local/bin/$app"; do
+    binaries=("/usr/local/bin/$app")
+    [ -n "$home" ] && binaries=("$home/.local/bin/$app" "${binaries[@]}")
+    for file in "${binaries[@]}"; do
         [ -e "$file" ] || continue
         if is_distrobox_export "$file"; then
             rm -f -- "$file" 2>/dev/null || true
         fi
     done
 
-    for dir in "$home/.local/share/applications" "/usr/local/share/applications" "/usr/share/applications"; do
+    dirs=("/usr/local/share/applications" "/usr/share/applications")
+    [ -n "$home" ] && dirs=("$home/.local/share/applications" "${dirs[@]}")
+    for dir in "${dirs[@]}"; do
         [ -d "$dir" ] || continue
         # Удаляем только ярлыки, которые действительно относятся к приложению:
         # совпадение имени файла или Exec=.../app, и только если это экспорт
@@ -492,7 +573,7 @@ remove_exported() {
 }
 
 remove_archive() {
-    local app="$1" app_dir desktop=""
+    local app="$1" app_dir desktop="" manifest file link
 
     validate_name "$app" "имя приложения"
     require_root
@@ -506,13 +587,38 @@ remove_archive() {
     fi
 
     info "[Archive] Удаление $app..."
-    rm -f "/usr/local/bin/$app"
-    rm -rf -- "$app_dir"
+    manifest="$app_dir/.spi-installed"
 
-    if [ -n "$desktop" ]; then
-        rm -f "/usr/share/applications/$(basename "$desktop")"
+    if [ -f "$manifest" ]; then
+        while IFS= read -r file; do
+            case "$file" in
+                /*) ;;
+                *) continue ;;
+            esac
+            case "$file" in
+                "$app_dir"|"$app_dir"/*) continue ;;
+            esac
+            rm -f -- "$file"
+        done < "$manifest"
+    else
+        # Установка до появления манифеста: убираем только то, что явно
+        # указывает на наше приложение.
+        if [ -L "/usr/local/bin/$app" ]; then
+            link="$(readlink -- "/usr/local/bin/$app" 2>/dev/null || true)"
+            case "$link" in
+                "$app_dir"/*) rm -f -- "/usr/local/bin/$app" ;;
+            esac
+        fi
+        for file in "/usr/share/applications/$(basename "${desktop:-$app.desktop}")" \
+                    "/usr/share/applications/$app.desktop"; do
+            [ -f "$file" ] || continue
+            if grep -qF -- "$app_dir/" "$file" 2>/dev/null; then
+                rm -f -- "$file"
+            fi
+        done
     fi
-    rm -f "/usr/share/applications/$app.desktop"
+
+    rm -rf -- "$app_dir"
 
     if have update-desktop-database; then
         update-desktop-database >/dev/null 2>&1 || true
@@ -888,11 +994,11 @@ main() {
             python3 "$SPM" downloaded
             ;;
         cleanup)
-            if [ "${1:-}" = "--yes" ] || [ "${1:-}" = "-y" ]; then
-                python3 "$SPM" cleanup --yes
-            else
-                python3 "$SPM" cleanup
-            fi
+            case "${1:-}" in
+                '')         python3 "$SPM" cleanup ;;
+                --yes|-y)   [ "$#" -eq 1 ] || usage_die "лишние аргументы: spi cleanup [--yes]" ; python3 "$SPM" cleanup --yes ;;
+                *)          usage_die "неизвестный параметр: '$1' (spi cleanup [--yes])" ;;
+            esac
             ;;
         update)
             case "${1:-}" in

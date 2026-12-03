@@ -380,6 +380,28 @@ def check_gui_operation_app() -> None:
         fail("окно снова хранит одно приложение на все операции")
 
 
+def check_flatpak_category() -> None:
+    """Категория Flatpak существует в подписях, браузеры не делятся на две."""
+    from spi_store.model import CATEGORY_LABELS
+    from spi_store.sources import flatpak_category
+
+    for identifier in (
+        "org.mozilla.firefox",
+        "com.spotify.Client",
+        "org.videolan.VLC",
+        "com.visualstudio.code",
+        "org.telegram.desktop",
+        "org.gimp.GIMP",
+        "org.gnome.Terminal",
+        "org.example.Unknown",
+    ):
+        category = flatpak_category(identifier, identifier)
+        if category not in CATEGORY_LABELS:
+            fail("категории %r нет в CATEGORY_LABELS" % category)
+    if flatpak_category("org.mozilla.firefox", "Firefox") != "browser":
+        fail("браузер попал не в раздел browser")
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -436,6 +458,7 @@ CHECKS = {
     "tui-unicode-key": check_tui_unicode_key,
     "gui-update-queue": check_gui_update_queue,
     "gui-operation-app": check_gui_operation_app,
+    "flatpak-category": check_flatpak_category,
     "error-handling": check_error_handling,
 }
 

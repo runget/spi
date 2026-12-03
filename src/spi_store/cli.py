@@ -207,8 +207,9 @@ def print_catalog(catalog: Catalog, options) -> int:
             app.state_label,
         ])
     if not rows:
+        # Пустой результат — не ошибка: каталог мог не содержать совпадений.
         sys.stdout.write("Ничего не найдено\n")
-        return 1
+        return 0
     header = ["№", "Название", "Разработчик", "Источник", "Размер", "Состояние"]
     for line in format_table(rows, header):
         sys.stdout.write(line + "\n")
