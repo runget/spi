@@ -1,6 +1,6 @@
-spi (4.3.0~pre-release-v4-2) unstable; urgency=medium
+spi (4.3.0) unstable; urgency=medium
 
-  * Post-audit hardening and release polish. Build v4-2.
+  * Stable release v4 (4.3.0). Post-audit hardening and release polish.
   * Security: archive symlinks are resolved relative to the application
     directory (and re-checked on the final path), and hard links pointing
     outside it are rejected, so a crafted archive can no longer expose
