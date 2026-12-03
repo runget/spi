@@ -134,3 +134,36 @@ def format_table(rows: List[List[str]], headers: List[str], gap: int = 2) -> Lis
     for row in rows:
         lines.append(separator.join(pad(row[i] if i < len(row) else "", widths[i]) for i in range(columns)).rstrip())
     return lines
+
+
+#: Каталоги, в которых удаление *.deb по ошибке в SPI_DOWNLOAD_DIR
+#: недопустимо: там лежат пакеты и файлы системы, а не наш кэш.
+_UNSAFE_CACHE_PREFIXES = (
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/opt",
+    "/proc", "/sbin", "/srv", "/sys", "/usr",
+)
+_UNSAFE_CACHE_DIRS = frozenset({
+    "/", "/tmp", "/var", "/var/cache", "/var/lib", "/var/log", "/var/tmp",
+    "/home", "/root", "/run",
+})
+
+
+def cache_dir_is_safe(directory: str) -> bool:
+    """Можно ли чистить кэш в этом каталоге.
+
+    SPI_DOWNLOAD_DIR — переменная окружения, поэтому опечатка вроде «/» или
+    «/usr» не должна приводить к удалению чужих .deb.
+    """
+    if not directory:
+        return False
+    path = os.path.abspath(directory)
+    if path in _UNSAFE_CACHE_DIRS:
+        return False
+    for prefix in _UNSAFE_CACHE_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return False
+    home = os.path.expanduser("~")
+    if home and path == home:
+        return False
+    # Каталог верхнего уровня (/mnt, /media, /data) — почти наверняка ошибка.
+    return path.count(os.sep) >= 2

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SPM - Simple Package Manager for SPI.
 
-Version 4.3.0~pre-release-v4-1. Reads the SPI package list, downloads .deb files and installs
+Version 4.3.0~pre-release-v4-2. Reads the SPI package list, downloads .deb files and installs
 them with apt-get. Part of SPI (GPL-3.0-or-later).
 """
 
@@ -31,9 +31,33 @@ except ImportError:
     sys.exit(1)
 
 
-VERSION = "4.3.0~pre-release-v4-1"
+VERSION = "4.3.0~pre-release-v4-2"
 DEFAULT_REPO_URL = "https://github.com/Kolyadual/spi/releases/download/spi/packages.txt"
 MAX_REPO_BYTES = 5 * 1024 * 1024
+MAX_DEB_BYTES = 2 * 1024 * 1024 * 1024
+
+#: Каталоги, где удаление *.deb по ошибке в SPI_DOWNLOAD_DIR недопустимо.
+_UNSAFE_CACHE_PREFIXES = (
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/opt",
+    "/proc", "/sbin", "/srv", "/sys", "/usr",
+)
+_UNSAFE_CACHE_DIRS = frozenset({
+    "/", "/tmp", "/var", "/var/cache", "/var/lib", "/var/log", "/var/tmp",
+    "/home", "/root", "/run",
+})
+
+
+def cache_dir_is_safe(directory):
+    """Не даёт очистить кэш в системном каталоге из-за опечатки."""
+    path = os.path.abspath(directory) if directory else ""
+    if not path or path in _UNSAFE_CACHE_DIRS:
+        return False
+    for prefix in _UNSAFE_CACHE_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return False
+    if path == os.path.expanduser("~"):
+        return False
+    return path.count(os.sep) >= 2
 DEB_MAGIC = b"!<arch>\n"
 
 
@@ -88,6 +112,9 @@ class SimplePackageManager:
         self.url_file = self.repo_dir / "repo.url"
         self.download_dir = Path(download_dir) if download_dir else _default_download_dir()
         self.session = self._make_session()
+        #: Каноническое имя пакета SPI из packages.txt (не номер и не URL):
+        #: именно его пишем в реестр установленных для remove --spi.
+        self.last_package_name = None
 
     @staticmethod
     def _make_session():
@@ -295,7 +322,7 @@ class SimplePackageManager:
             print(f"     Категория:   {package.get('category', 'other')}")
             print(f"     URL:         {package['url']}")
             print("-" * 92)
-        print(f"Установка по номеру: sudo spi install --spi <номер>")
+        print("Установка по номеру: sudo spi install --spi <номер>")
         return 0
 
     def resolve_package(self, target, packages):
@@ -361,6 +388,7 @@ class SimplePackageManager:
         package = self.resolve_package(target, packages)
         if package is None:
             return None
+        self.last_package_name = package["name"]
 
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
@@ -368,12 +396,21 @@ class SimplePackageManager:
             print(f"[!] Не удалось создать каталог загрузок {self.download_dir}: {exc}", file=sys.stderr)
             return None
 
+        free = shutil.disk_usage(str(self.download_dir)).free
+        if free < 100 * 1024 * 1024:
+            print(
+                "[!] Мало свободного места в %s: нужно не меньше 100 МиБ" % self.download_dir,
+                file=sys.stderr,
+            )
+            return None
+
         final_path = self.download_dir / self._filename_for(package)
         if final_path.exists() and final_path.stat().st_size > 0 and self._is_deb(final_path) and not force:
             print(f"Использую кэш: {final_path} (флаг --force — скачать заново)")
             return final_path
 
-        part_path = final_path.with_name(final_path.name + ".part")
+        # Свой .part на процесс: параллельные загрузки не затирают друг друга.
+        part_path = final_path.with_name("%s.%d.part" % (final_path.name, os.getpid()))
         part_path.unlink(missing_ok=True)
 
         print(f"Загрузка пакета: {package['name']}")
@@ -382,15 +419,26 @@ class SimplePackageManager:
         try:
             with self.session.get(package["url"], stream=True, timeout=(20, 180), allow_redirects=True) as response:
                 response.raise_for_status()
+                if not response.url.lower().startswith(("http://", "https://")):
+                    raise ValueError("некорректный адрес загрузки после перенаправления")
                 total = int(response.headers.get("content-length") or 0)
+                if total > MAX_DEB_BYTES:
+                    raise ValueError("пакет больше допустимых %d байт" % MAX_DEB_BYTES)
+                if total and free < total + 64 * 1024 * 1024:
+                    raise ValueError(
+                        "недостаточно места для загрузки: нужно %d МиБ"
+                        % ((total + 64 * 1024 * 1024) // (1024 * 1024))
+                    )
                 done = 0
                 last_percent = -5
                 with open(part_path, "wb") as handle:
                     for chunk in response.iter_content(chunk_size=1024 * 1024):
                         if not chunk:
                             continue
-                        handle.write(chunk)
                         done += len(chunk)
+                        if done > MAX_DEB_BYTES:
+                            raise ValueError("пакет больше допустимых %d байт" % MAX_DEB_BYTES)
+                        handle.write(chunk)
                         if total > 0:
                             percent = int(done * 100 / total)
                             if percent >= last_percent + 5:
@@ -399,6 +447,8 @@ class SimplePackageManager:
                                     print(f"\rПрогресс: {percent:3d}% ({done}/{total} байт)", end="", flush=True)
                                 elif percent >= 25 and percent % 25 < 5:
                                     print(f"  {percent}%")
+                    handle.flush()
+                    os.fsync(handle.fileno())
                 if total and done < total and not response.headers.get("content-encoding"):
                     raise ValueError(f"загружено {done} из {total} байт")
             if sys.stdout.isatty():
@@ -434,6 +484,43 @@ class SimplePackageManager:
             return None
 
     @staticmethod
+    def _installed_db() -> Path:
+        env = os.environ.get("SPI_STATE_DIR")
+        base = Path(env) if env else Path("/var/lib/spi")
+        return base / "installed.tsv"
+
+    def _record_installed(self, spi_name: str, deb_name: str) -> None:
+        """Запоминает, какой deb-пакет соответствует имени приложения SPI.
+
+        Нужно для remove --spi: имя в списке SPI (chrome, dropbox, p7zip) не
+        совпадает с именем deb-пакета, а удалять одноимённый системный пакет
+        нельзя.
+        """
+        if not spi_name or not deb_name:
+            return
+        db = self._installed_db()
+        entries = {}
+        try:
+            for line in db.read_text(encoding="utf-8").splitlines():
+                if "\t" in line:
+                    key, value = line.split("\t", 1)
+                    if key and value:
+                        entries[key] = value
+        except OSError:
+            pass
+        entries[spi_name] = deb_name
+        try:
+            db.parent.mkdir(parents=True, exist_ok=True)
+            tmp = db.with_name(db.name + ".tmp")
+            tmp.write_text(
+                "".join(f"{key}\t{value}\n" for key, value in sorted(entries.items())),
+                encoding="utf-8",
+            )
+            os.replace(tmp, db)
+        except OSError as exc:
+            print(f"[!] Не удалось записать реестр установленных: {exc}", file=sys.stderr)
+
+    @staticmethod
     def _is_installed(package_name: str) -> bool:
         try:
             result = subprocess.run(
@@ -455,6 +542,7 @@ class SimplePackageManager:
             return 2
 
         candidate = Path(str(target)).expanduser()
+        spi_name = None
         if candidate.is_file():
             filepath = candidate.resolve()
         elif str(target).lower().endswith(".deb"):
@@ -464,6 +552,9 @@ class SimplePackageManager:
             filepath = self.download_package(target, force=force)
             if not filepath:
                 return 1
+            # Установка по номеру или URL тоже должна записываться под именем
+            # из packages.txt, иначе remove --spi <имя> её не найдёт.
+            spi_name = self.last_package_name or str(target)
 
         if not self._is_deb(filepath):
             print(f"[!] Файл {filepath} не является корректным deb-пакетом", file=sys.stderr)
@@ -488,6 +579,10 @@ class SimplePackageManager:
             print(result.stdout.rstrip())
         if result.returncode == 0:
             print("[OK] Пакет успешно установлен.")
+            if spi_name:
+                deb_name = self._deb_package_name(filepath)
+                if deb_name:
+                    self._record_installed(spi_name, deb_name)
             return 0
 
         if result.stderr:
@@ -508,6 +603,8 @@ class SimplePackageManager:
         package_name = self._deb_package_name(filepath)
         if package_name and self._is_installed(package_name):
             print(f"[OK] Пакет {package_name} установлен после исправления зависимостей.")
+            if spi_name:
+                self._record_installed(spi_name, package_name)
             return 0
 
         print("[!] Установка не удалась.", file=sys.stderr)
@@ -538,6 +635,12 @@ class SimplePackageManager:
         return 0
 
     def cleanup_downloads(self, assume_yes=False):
+        if not cache_dir_is_safe(str(self.download_dir)):
+            print(
+                "[!] Небезопасный каталог кэша: %s (проверьте SPI_DOWNLOAD_DIR)" % self.download_dir,
+                file=sys.stderr,
+            )
+            return 1
         files = list(self.download_dir.glob("*.deb")) + list(self.download_dir.glob("*.part"))
         if not files:
             print(f"Нет загруженных пакетов для удаления в {self.download_dir}")

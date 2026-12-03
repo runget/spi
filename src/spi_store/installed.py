@@ -22,6 +22,19 @@ STATE_DIR = os.environ.get(
 )
 RESOLVED_FILE = os.path.join(STATE_DIR, "resolved.json")
 
+#: Реестр, который ведёт spm при установке: имя SPI -> имя deb-пакета.
+#: Читается наравне с resolved.json, чтобы приложение, установленное из
+#: терминала, можно было удалить и из магазина.
+REGISTRY_ENV = "SPI_STATE_DIR"
+DEFAULT_REGISTRY = "/var/lib/spi/installed.tsv"
+
+
+def registry_path() -> str:
+    base = os.environ.get(REGISTRY_ENV)
+    if base:
+        return os.path.join(base, "installed.tsv")
+    return DEFAULT_REGISTRY
+
 #: Известные соответствия «имя в списке SPI» -> «имя deb-пакета».
 #: Используются первыми, до эвристик, чтобы не спутать пакеты.
 KNOWN_PACKAGES = {
@@ -82,6 +95,8 @@ class InstalledIndex:
         self.dpkg: Dict[str, str] = {}
         self.flatpak: Dict[str, str] = {}
         self.resolved: Dict[str, str] = {}
+        self.registry: Dict[str, str] = {}
+        self.registry_loaded = False
         self.loaded = False
 
     # -- загрузка ---------------------------------------------------------
@@ -96,6 +111,7 @@ class InstalledIndex:
         self._load_dpkg()
         self._load_flatpak()
         self._load_resolved()
+        self._load_registry()
         self.loaded = True
 
     def _load_dpkg(self) -> None:
@@ -139,6 +155,25 @@ class InstalledIndex:
                 if isinstance(key, str) and isinstance(value, str):
                     self.resolved[key] = value
 
+    def _load_registry(self) -> None:
+        """Читает реестр spm (имя SPI -> deb). Ошибки чтения не критичны."""
+        self.registry = {}
+        self.registry_loaded = True
+        try:
+            with open(registry_path(), "r", encoding="utf-8") as handle:
+                lines = handle.read().splitlines()
+        except OSError:
+            return
+        for line in lines:
+            if "\t" not in line:
+                continue
+            key, value = line.split("\t", 1)
+            key = key.strip()
+            value = value.strip()
+            if key and value:
+                self.registry[key] = value
+                self.registry[key.lower()] = value
+
     def save_resolved(self) -> None:
         try:
             os.makedirs(STATE_DIR, exist_ok=True)
@@ -164,31 +199,19 @@ class InstalledIndex:
         if app.source == SOURCE_SPI:
             if self.candidates_for(app):
                 return True
-            return self.binary_present(app)
+            return bool(self.heuristic_candidates(app)) or self.binary_present(app)
         return False
 
-    def candidates_for(self, app: App) -> List[str]:
-        """Список установленных deb-пакетов, соответствующих приложению."""
-        if app.source == SOURCE_APT:
-            return [app.identifier] if self.dpkg.get(app.identifier) == "ii" else []
-        if app.source == SOURCE_FLATPAK:
-            return [app.identifier] if app.identifier in self.flatpak else []
-        if app.source == SOURCE_DRIVERS:
-            return [name for name in app.packages if self.dpkg.get(name) == "ii"]
+    def heuristic_candidates(self, app: App) -> List[str]:
+        """Пакеты, похожие на приложение по имени.
 
-        resolved = self.resolved.get(app.key)
-        if resolved and self.dpkg.get(resolved) == "ii":
-            return [resolved]
-
+        Используются только для индикатора «установлено». Удалять по ним
+        нельзя: при установленном chrome-gnome-shell приложение SPI chrome
+        выглядело установленным, и кнопка «Удалить» сносила чужой пакет.
+        """
         installed = [name for name, status in self.dpkg.items() if status == "ii"]
         if not installed:
             return []
-
-        known = KNOWN_PACKAGES.get(app.name.lower())
-        if known:
-            matched = [name for name in known if self.dpkg.get(name) == "ii"]
-            if matched:
-                return matched
 
         wanted = norm_key(app.name)
         if not wanted:
@@ -202,6 +225,38 @@ class InstalledIndex:
         matched = [name for name in installed if contains_words(words_of(name), needle)]
         if matched:
             return sorted(matched, key=len)[:3]
+
+        return []
+
+    def candidates_for(self, app: App) -> List[str]:
+        """Список установленных deb-пакетов, соответствующих приложению.
+
+        Для SPI — только точные данные: resolved.json (записан при установке)
+        или KNOWN_PACKAGES. Эвристика по словам здесь не применяется.
+        """
+        if app.source == SOURCE_APT:
+            return [app.identifier] if self.dpkg.get(app.identifier) == "ii" else []
+        if app.source == SOURCE_FLATPAK:
+            return [app.identifier] if app.identifier in self.flatpak else []
+        if app.source == SOURCE_DRIVERS:
+            return [name for name in app.packages if self.dpkg.get(name) == "ii"]
+
+        resolved = self.resolved.get(app.key)
+        if resolved and self.dpkg.get(resolved) == "ii":
+            return [resolved]
+
+        if not self.registry_loaded:
+            self._load_registry()
+        for key in (app.name, app.name.lower(), app.identifier):
+            recorded = self.registry.get(key)
+            if recorded and self.dpkg.get(recorded) == "ii":
+                return [recorded]
+
+        known = KNOWN_PACKAGES.get(app.name.lower())
+        if known:
+            matched = [name for name in known if self.dpkg.get(name) == "ii"]
+            if matched:
+                return matched
 
         return []
 

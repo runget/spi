@@ -3,3 +3,8 @@ __pycache__/
 *.pyo
 dist/
 *.part
+*.deb
+
+# Старые сборки храним в репозитории осознанно.
+!archive/**/*.deb
+!archive/**/SHA256SUMS

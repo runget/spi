@@ -1,4 +1,4 @@
-.TH SPI 1 "2026-11-30" "SPI 4.3.0~pre-release-v4-1" "User Commands"
+.TH SPI 1 "2026-11-30" "SPI 4.3.0~pre-release-v4-2" "User Commands"
 .SH NAME
 spi \- System Package Installer for Debian-based and Runget systems
 .SH SYNOPSIS
@@ -46,6 +46,15 @@ Convert and install an RPM package with alien.
 .B remove \-\-apt|\-\-yum|\-\-aur|\-\-flatpak|\-\-archive \fItarget\fR
 Remove a package or archive application.
 .TP
+.B remove \-\-spi \fIpackage\fR
+Remove a package installed from the SPI repository.  The exact deb name is
+taken from the registry written at install time, so a local SPI name never
+removes an unrelated package with a similar name.  Refuses when the mapping
+is unknown or ambiguous.
+.TP
+.B remove \-\-deb \fIpackage\fR
+Remove an SPI package by its exact deb package name.
+.TP
 .B list [category]
 List packages available in the SPI repository.
 .TP
@@ -55,8 +64,16 @@ Search APT, SPI, DNF, AUR and Flatpak sources.
 .B download \fIpackage|number\fR
 Download a .deb package without installing it.
 .TP
-.B repo\-update [url]
-Update the SPI package list.
+.B repo\-update [\-\-url] \fIurl\fR
+Update the SPI package list.  Without a URL the compiled-in default and
+SPI_REPO_URL are used.
+.TP
+.B downloaded
+List downloaded .deb files in the cache.
+.TP
+.B cleanup [\-\-yes]
+Delete cached .deb and .part files.  Without \-\-yes and without a terminal
+it refuses instead of waiting for input.
 .TP
 .B drivers\-list
 List available driver bundles.
@@ -67,10 +84,12 @@ Run a program from the host or from a distrobox container.
 .B update
 Update APT, Flatpak and existing distrobox containers.
 .TP
-.B store
-Open SPI Store, the terminal application store. It shows a single
-catalogue built from the SPI repository, APT, Flatpak and driver
-bundles and can install, update, download and remove applications.
+.B store [gui|tui|list|json|search \fIquery\fR|update]
+Open SPI Store, the application store. It shows a single catalogue built
+from the SPI repository, APT, Flatpak and driver bundles and can install,
+update, download and remove applications.  The graphical mode is the
+default; \fBtui\fR forces the terminal interface, \fBlist\fR, \fBjson\fR and
+\fBsearch\fR print to stdout, and \fBupdate\fR refreshes the package list.
 See
 .BR spi-store (1)
 for the full list of options.
@@ -136,15 +155,14 @@ Override the package list URL.
 .B SPI_DRIVER_URL
 Override the driver list URL.
 .SH SEE ALSO
+.BR spi-store (1),
+.BR rdt (1),
 .BR apt (8),
+.BR apt-get (8),
 .BR dpkg (1),
 .BR flatpak (1),
 .BR distrobox (1)
-.SH SEE ALSO
-.BR spi-store (1),
-.BR rdt (1),
-.BR apt-get (8)
 .SH AUTHOR
 SPI 2.0 and earlier: Kolyadual.  SPI 3.0.x modifications: parovozvless, kirilldual0987.
-SPI 4.3.0~pre-release-v4-1: the SPI Store application store.
+SPI 4.3.0~pre-release-v4-2: the SPI Store application store.
 Licensed under the GNU General Public License version 3 or later.

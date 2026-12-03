@@ -157,6 +157,11 @@ assert_contains "list содержит chrome" "chrome"
 check_rc "spi list games" 0 spi list games
 assert_contains "list games содержит lutris" "lutris"
 assert_contains "нумерация сохраняется при фильтре" "5. pegasus-fe"
+check_rc "spi list --category" 0 spi list --category games
+assert_contains "list --category содержит lutris" "lutris"
+check_rc "spi list --category=" 0 spi list --category=games
+assert_contains "list --category= содержит lutris" "lutris"
+check_rc "spi list с неизвестной опцией" 2 spi list --bogus
 check_rc "spi search chrome" 0 spi search chrome
 assert_contains "поиск нашёл chrome" "chrome"
 check_rc "spi search с опцией отклонён" 1 spi search -x
@@ -164,9 +169,14 @@ check_rc "spi install без типа" 2 spi install
 check_rc "spi install без цели" 2 spi install --apt
 check_rc "spi remove без цели" 2 spi remove --apt
 check_rc "spi run без программы" 2 spi run
+check_rc "spi run --help" 0 spi run --help
+assert_contains "справка run" "использование: spi run"
 check_rc "неизвестная команда" 2 spi nosuchcommand
-check_rc "запрет option injection" 1 spi install --apt -y
-assert_contains "сообщение о некорректном имени" "некорректное"
+check_rc "запрет option injection" 2 spi install --apt -y
+assert_contains "сообщение о некорректном имени" "некорректн"
+check_rc "spi install --spi --version отклонён" 2 spi install --spi --version
+check_rc "spi download --version отклонён" 1 spi download --version
+assert_not_contains "версия SPM не печатается" "SPM 4."
 check_rc "spi run локальной команды" 0 spi run true
 
 echo "== SPM и локальный репозиторий =="
@@ -245,10 +255,12 @@ check_rc "HTML не принимается как deb" 1 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm download bad
 assert_no_file "битый deb не сохранён" "$DL/bad.deb"
 assert_no_file "part-файл удалён" "$DL/bad.deb.part"
+assert_eq "не осталось .part после ошибки" "$(find "$DL" -name '*.part' | wc -l)" "0"
 
 check_rc "404 обрабатывается" 1 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm download missing
 assert_no_file "отсутствующий deb не сохранён" "$DL/missing.deb"
+assert_eq "не осталось .part после 404" "$(find "$DL" -name '*.part' | wc -l)" "0"
 
 check_rc "spm install из локального репозитория" 0 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm install good
@@ -274,6 +286,9 @@ check_rc "spi repo-update --url" 0 \
 check_rc "spi repo-update без URL (env)" 0 \
     env SPI_REPO_DIR="$REPO" SPI_REPO_URL="http://127.0.0.1:$PORT/packages.txt" spi repo-update
 check_rc "spi list с SPI_REPO_DIR" 0 env SPI_REPO_DIR="$REPO" spi list
+check_rc "repo-update --url= пустой отклонён" 2 \
+    env SPI_REPO_DIR="$WORK/norepo2" spi repo-update --url=
+assert_contains "подсказка про --url" "spi repo-update --url"
 check_rc "spi download по номеру" 0 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" spi download 1
 assert_file "spi download сохранил пакет" "$(find "$DL" -maxdepth 1 -name '*.deb' -print -quit)"
@@ -286,6 +301,14 @@ check_rc "spi cleanup без TTY" 1 env SPI_DOWNLOAD_DIR="$DL" spi cleanup
 assert_contains "подсказка --yes" "--yes"
 check_rc "spi cleanup --yes" 0 env SPI_DOWNLOAD_DIR="$DL" spi cleanup --yes
 assert_no_file "кэш очищен" "$GOOD_DEB"
+check_rc "spi cleanup с лишним аргументом отклонён" 2 \
+    env SPI_DOWNLOAD_DIR="$DL" spi cleanup --force
+assert_contains "cleanup: сообщение о параметре" "неизвестный параметр"
+check_rc "spi cleanup --yes с лишним аргументом отклонён" 2 \
+    env SPI_DOWNLOAD_DIR="$DL" spi cleanup --yes extra
+check_rc "cleanup не чистит системный каталог" 1 \
+    env SPI_DOWNLOAD_DIR=/etc spi cleanup --yes
+assert_contains "cleanup: небезопасный каталог" "Небезопасный каталог кэша"
 
 echo "== SPI Store =="
 STORE_STATE="$WORK/store-state"
@@ -376,12 +399,34 @@ check_rc "spi store --search" 0 env $STORE_ENV spi store --search good --source 
 assert_contains "поиск в магазине нашёл пакет" "good"
 check_rc "spi store --json" 0 env $STORE_ENV spi store --json --source spi --no-apt --no-flatpak
 assert_contains "json содержит имя пакета" "\"name\": \"good\""
+check_rc "spi store search без совпадений" 0 env $STORE_ENV spi store search zzzz-nope --source spi --no-apt --no-flatpak
+assert_contains "пустой поиск сообщает об этом" "Ничего не найдено"
+check_rc "spi store list с пустой категорией" 0 env $STORE_ENV spi store list --source spi --category nosuch --no-apt --no-flatpak
 check_rc "spi store --json валиден" 0 env $STORE_ENV sh -c \
     "spi store --json --source spi --no-apt --no-flatpak | python3 -c 'import json,sys; json.load(sys.stdin)'"
 check_rc "spi store без TTY завершается" 0 bash -c \
     "printf '1\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
 assert_contains "текстовый режим показывает меню" "Главное меню"
 assert_contains "текстовый режим показывает каталог" "good"
+check_rc "текстовый режим: загруженные файлы" 0 bash -c \
+    "printf '6\n3\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "список загрузок пуст" "Загруженных пакетов нет"
+check_rc "текстовый режим: установка из файла" 0 bash -c \
+    "printf '5\n1\n/nonexistent/file.deb\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим: файл не найден" "Файл не найден"
+check_rc "текстовый режим: обновления" 0 bash -c \
+    "printf '4\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим: раздел обновлений" "Обновлени"
+check_rc "текстовый режим: установка из другого дистрибутива" 0 bash -c \
+    "printf '5\n2\n\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим: выбор Fedora" "Fedora"
+check_rc "текстовый режим: настройки" 0 bash -c \
+    "printf '7\n\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим: адрес списка пакетов" "Адрес списка пакетов"
+check_rc "spi store updates" 0 env $STORE_ENV spi store updates
+assert_not_contains "spi store updates без ошибок" "[!]"
+check_rc "spi doctor" 0 spi doctor
+assert_contains "doctor показывает итог" "Ошибок нет"
 check_rc "spi store tui --text форсирует текст" 0 bash -c \
     "printf '0\n' | env $STORE_ENV spi store tui --text --source spi --no-apt --no-flatpak"
 assert_contains "tui --text показывает меню" "Главное меню"
@@ -435,9 +480,13 @@ assert_eq "симлинк создан" "$(readlink -f /usr/local/bin/helloapp)"
 run /usr/local/bin/helloapp
 assert_contains "приложение запускается" "hello-from-archive"
 assert_no_file "init.conf не исполнялся" "/tmp/spi-pwned"
+assert_file "манифест установленных файлов" "/opt/helloapp/.spi-installed"
+assert_file "иконка установлена" "/usr/share/pixmaps/icon.png"
 check_rc "удаление архива" 0 spi remove --archive helloapp
 assert_no_file "каталог /opt удалён" "/opt/helloapp"
 assert_no_file "симлинк удалён" "/usr/local/bin/helloapp"
+assert_no_file "ярлык удалён" "/usr/share/applications/hello.desktop"
+assert_no_file "иконка удалена" "/usr/share/pixmaps/icon.png"
 
 NEST="$WORK/nest"
 mkdir -p "$NEST/nested/bin"
@@ -446,11 +495,47 @@ printf '#!/bin/sh\necho nested\n' >"$NEST/nested/bin/hello"
 chmod +x "$NEST/nested/bin/hello"
 printf 'x\n' >"$NEST/nested/setuidfile"
 chmod 4755 "$NEST/nested/setuidfile"
+mkdir -p "$NEST/nested/shared"
+chmod 2775 "$NEST/nested/shared"
 tar -czf "$WORK/nested.tar.gz" -C "$NEST" nested
 check_rc "вложенный init.conf найден" 0 spi install --archive "$WORK/nested.tar.gz"
 assert_file "вложенное приложение установлено" "/opt/nestedapp/bin/hello"
 assert_eq "setuid-бит снят" "$(stat -c %a /opt/nestedapp/setuidfile)" "755"
+assert_eq "setgid с каталога снят" "$(stat -c %a /opt/nestedapp/shared)" "775"
 check_rc "удаление вложенного архива" 0 spi remove --archive nestedapp
+
+# Точка-точка в имени файла — обычное имя, а не path traversal.
+DOTS="$WORK/dotsapp"
+mkdir -p "$DOTS/bin"
+printf 'APP_NAME=dotsapp\nBIN_PATH=bin/app..x  # обычный файл\n' >"$DOTS/init.conf"
+printf '#!/bin/sh\necho dots\n' >"$DOTS/bin/app..x"
+chmod +x "$DOTS/bin/app..x"
+tar -czf "$WORK/dotsapp.tar.gz" -C "$DOTS" .
+check_rc "архив с .. в имени файла и inline-комментарием" 0 \
+    spi install --archive "$WORK/dotsapp.tar.gz"
+assert_file "файл с .. установлен" "/opt/dotsapp/bin/app..x"
+check_rc "удаление архива с .." 0 spi remove --archive dotsapp
+
+# Одинаковый .desktop у двух приложений: второй не должен затирать первый.
+for name in firstapp secondapp; do
+    mkdir -p "$WORK/$name/bin"
+    printf 'APP_NAME=%s\nBIN_PATH=bin/run\nDESKTOP_FILE=shared.desktop\n' "$name" \
+        >"$WORK/$name/init.conf"
+    printf '#!/bin/sh\ntrue\n' >"$WORK/$name/bin/run"
+    chmod +x "$WORK/$name/bin/run"
+    printf '[Desktop Entry]\nName=%s\nExec=%s\n' "$name" "$name" \
+        >"$WORK/$name/shared.desktop"
+    tar -czf "$WORK/$name.tar.gz" -C "$WORK/$name" .
+done
+check_rc "первый архив с общим ярлыком" 0 spi install --archive "$WORK/firstapp.tar.gz"
+check_rc "общий ярлык у второго приложения отклонён" 1 \
+    spi install --archive "$WORK/secondapp.tar.gz"
+assert_contains "сообщение о чужом ярлыке" "уже принадлежит другому приложению"
+check_rc "удаление первого приложения" 0 spi remove --archive firstapp
+assert_no_file "общий ярлык удалён вместе с владельцем" "/usr/share/applications/shared.desktop"
+check_rc "второй архив ставится после освобождения ярлыка" 0 \
+    spi install --archive "$WORK/secondapp.tar.gz"
+check_rc "удаление второго приложения" 0 spi remove --archive secondapp
 
 BAD="$WORK/badapp"
 mkdir -p "$BAD/bin"
@@ -493,6 +578,57 @@ check_rc "относительная ссылка за пределы архив
     spi install --archive "$WORK/symlinkapp2.tar.gz"
 assert_contains "сообщение о выходе за пределы" "выходит за пределы архива"
 assert_no_file "приложение с относительной ссылкой не установлено" "/opt/symlinkapp2"
+# Жёсткая ссылка на файл вне архива: tar обычно отклоняет её сам, но
+# проверка не должна пропустить такой архив к установке.
+HARD="$WORK/hardlinkapp"
+mkdir -p "$HARD/bin"
+printf 'APP_NAME=hardlinkapp\nBIN_PATH=bin/x\n' >"$HARD/init.conf"
+printf '#!/bin/sh\necho safe\n' >"$HARD/bin/x"
+python3 - "$HARD" <<'TARLINK'
+import sys
+import tarfile
+
+root = sys.argv[1]
+with tarfile.open(root + ".tar.gz", "w:gz") as archive:
+    archive.add(root + "/init.conf", arcname="init.conf")
+    archive.add(root + "/bin", arcname="bin")
+    link = tarfile.TarInfo("bin/leak")
+    link.type = tarfile.LNKTYPE
+    link.linkname = "/etc/shadow"
+    archive.addfile(link)
+TARLINK
+check_rc "жёсткая ссылка на /etc/shadow отклонена" 1 spi install --archive "$HARD.tar.gz"
+assert_no_file "приложение с жёсткой ссылкой не установлено" "/opt/hardlinkapp"
+
+
+# Обход старой проверки: ссылка считается от корня распаковки, а приложение
+# ставится из вложенного каталога. В архиве ссылка ведёт на безобидную
+# заглушку внутри /tmp, после установки в /opt — на /etc/shadow.
+ESCAPE="$WORK/escapeapp"
+mkdir -p "$ESCAPE/a/pkg/sub" "$ESCAPE/a/pkg/bin" "$ESCAPE/etc"
+printf 'APP_NAME=escapeapp\nBIN_PATH=bin/x\nDESKTOP_FILE=sub/leak.desktop\n' >"$ESCAPE/a/pkg/init.conf"
+printf '#!/bin/sh\necho safe\n' >"$ESCAPE/a/pkg/bin/x"
+chmod +x "$ESCAPE/a/pkg/bin/x"
+ln -s ../../../etc/shadow "$ESCAPE/a/pkg/sub/leak.desktop"
+printf 'decoy\n' >"$ESCAPE/etc/shadow"
+tar -czf "$WORK/escapeapp.tar.gz" -C "$ESCAPE" .
+check_rc "ссылка за пределы каталога приложения отклонена" 1 \
+    spi install --archive "$WORK/escapeapp.tar.gz"
+assert_contains "сообщение о выходе за пределы приложения" "выходит за пределы архива"
+assert_no_file "утечка через .desktop не создана" "/usr/share/applications/leak.desktop"
+assert_no_file "приложение с утечкой не установлено" "/opt/escapeapp"
+
+# Законная относительная ссылка внутри приложения не должна ломать установку.
+LINKOK="$WORK/linkok"
+mkdir -p "$LINKOK/pkg/bin"
+printf 'APP_NAME=linkok\nBIN_PATH=bin/real\n' >"$LINKOK/pkg/init.conf"
+printf '#!/bin/sh\necho link-ok\n' >"$LINKOK/pkg/bin/real"
+chmod +x "$LINKOK/pkg/bin/real"
+ln -s real "$LINKOK/pkg/bin/alias"
+tar -czf "$WORK/linkok.tar.gz" -C "$LINKOK" .
+check_rc "внутренняя относительная ссылка разрешена" 0 spi install --archive "$WORK/linkok.tar.gz"
+assert_file "приложение со внутренней ссылкой установлено" "/opt/linkok/bin/alias"
+check_rc "удаление приложения со ссылкой" 0 spi remove --archive linkok
 
 echo "== Драйверы =="
 printf 'test:coreutils\n' >"$WORK/drivers.txt"
@@ -507,6 +643,9 @@ check_rc "spi drivers-list" 0 env SPI_DRIVER_URL="file://$WORK/drivers.txt" spi 
 check_rc "spi install --driver" 0 env SPI_DRIVER_URL="file://$WORK/drivers.txt" spi install --driver test
 check_rc "неизвестный драйвер" 1 env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt install nosuch
 check_rc "некорректное имя драйвера" 1 env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt install ../x
+check_rc "rdt install с лишним аргументом отклонён" 2 \
+    env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt install nvidia extra
+check_rc "rdt list с аргументом отклонён" 2 env SPI_DRIVER_URL="file://$WORK/drivers.txt" /usr/share/spi/rdt list extra
 
 echo "== Не-root сценарии =="
 if ! id tester >/dev/null 2>&1; then
@@ -540,6 +679,15 @@ case "\$1" in
         printf '1 | spi-yum | Up | fedora\n'
         printf '2 | spi-arch | Up | arch\n'
         ;;
+    enter)
+        # Как настоящий контейнер: показываем файлы пакета, чтобы проверить
+        # экспорт ярлыка/бинарника, а не угадывание по имени пакета.
+        case "\$*" in
+            *" rpm -ql testpkg")    printf '/usr/bin/testpkg\n/usr/share/applications/testpkg.desktop\n' ;;
+            *" rpm -ql onlybin")    printf '/usr/bin/onlybin\n' ;;
+            *" pacman -Qlq archnvim") printf '/usr/bin/nvim\n/usr/share/applications/nvim.desktop\n' ;;
+        esac
+        ;;
 esac
 exit 0
 EOF
@@ -566,21 +714,67 @@ chmod +x "$FAKE"/*
 
 check_rc "fake yum install" 0 env PATH="$FAKE:$PATH" spi install --yum testpkg
 assert_log_contains "dnf install вызван" "dnf install -y -- testpkg"
-assert_log_contains "экспорт app вызван" "distrobox-export --app testpkg"
-check_rc "fake aur install" 0 env PATH="$FAKE:$PATH" spi install --aur testpkg
-assert_log_contains "yay вызван" "yay -S --needed --noconfirm testpkg"
+assert_log_contains "экспорт ярлыка из пакета" "distrobox-export --app testpkg.desktop"
+check_rc "fake yum install без ярлыка" 0 env PATH="$FAKE:$PATH" spi install --yum onlybin
+assert_log_contains "экспорт программы из пакета" "distrobox-export --bin /usr/bin/onlybin"
+check_rc "fake aur install" 0 env PATH="$FAKE:$PATH" spi install --aur archnvim
+assert_log_contains "yay вызван" "yay -S --needed --noconfirm archnvim"
+assert_log_contains "экспорт ярлыка из Arch-пакета" "distrobox-export --app nvim.desktop"
 check_rc "fake yum remove" 0 env PATH="$FAKE:$PATH" spi remove --yum testpkg
 assert_log_contains "dnf remove вызван" "dnf remove -y -- testpkg"
 check_rc "fake aur remove" 0 env PATH="$FAKE:$PATH" spi remove --aur testpkg
 assert_log_contains "yay -R вызван" "yay -R --noconfirm testpkg"
+
+# K2: удаление контейнерного пакета не должно трогать чужие файлы с тем же именем.
+printf '#!/bin/sh\necho foreign\n' >"/usr/local/bin/notfromspi"
+chmod +x "/usr/local/bin/notfromspi"
+printf '[Desktop Entry]\nName=Foreign\nExec=/usr/local/bin/notfromspi\n' \
+    >"/usr/share/applications/notfromspi.desktop"
+check_rc "fake yum remove чужого имени" 0 env PATH="$FAKE:$PATH" spi remove --yum notfromspi
+assert_file "чужой /usr/local/bin не удалён" "/usr/local/bin/notfromspi"
+assert_file "чужой .desktop не удалён" "/usr/share/applications/notfromspi.desktop"
+rm -f "/usr/local/bin/notfromspi" "/usr/share/applications/notfromspi.desktop"
+
+# А настоящий экспорт distrobox (обёртка + ярлык) удаляться должен.
+printf '#!/bin/sh\ndistrobox enter spi-yum -- spitest "$@"\n' >"/usr/local/bin/spitest"
+printf '[Desktop Entry]\nName=SPI test\nExec=/usr/bin/distrobox enter spi-yum -- spitest %%U\n' \
+    >"/usr/share/applications/spitest.desktop"
+check_rc "fake yum remove своего экспорта" 0 env PATH="$FAKE:$PATH" spi remove --yum spitest
+assert_no_file "обёртка distrobox удалена" "/usr/local/bin/spitest"
+assert_no_file "ярлык distrobox удалён" "/usr/share/applications/spitest.desktop"
 : >"$FAKE_LOG"
 check_rc "fake multi remove apt" 0 env PATH="$FAKE:$PATH" spi remove --apt pkg-one pkg-two
 assert_log_contains "apt-get remove получил оба пакета" "apt-get remove -y -- pkg-one pkg-two"
+
+# K3: remove --spi резолвит имя приложения SPI в имя deb-пакета.
+check_rc "spm install по номеру" 0 \
+    env PATH="$FAKE:$PATH" SPI_STATE_DIR="$WORK/number-state" SPI_REPO_DIR="$REPO" \
+    python3 /usr/share/spi/spm install 1
+assert_eq "реестр по номеру -> имя из packages.txt" \
+    "$(awk -F'\t' '$1 == "good" { print $2 }' "$WORK/number-state/installed.tsv" 2>/dev/null)" \
+    "spi-test"
+assert_eq "реестр: good -> spi-test" \
+    "$(awk -F'\t' '$1 == "good" { print $2 }' /var/lib/spi/installed.tsv 2>/dev/null)" "spi-test"
+: >"$FAKE_LOG"
+check_rc "remove --spi резолвит deb-имя" 0 env PATH="$FAKE:$PATH" spi remove --spi good
+assert_log_contains "удаляется spi-test, а не good" "apt-get remove -y -- spi-test"
+
+: >"$FAKE_LOG"
+check_rc "remove --spi не трогает одноимённый APT-пакет" 1 \
+    env PATH="$FAKE:$PATH" SPI_STATE_DIR="$WORK/empty-state" spi remove --spi p7zip
+assert_log_not_contains "apt-get не вызывался для p7zip" "p7zip"
+assert_contains "подсказка указать deb-имя" "spi remove --apt"
+
+: >"$FAKE_LOG"
+check_rc "remove --spi с не-SPI именем" 0 \
+    env PATH="$FAKE:$PATH" SPI_STATE_DIR="$WORK/empty-state" spi remove --spi notinrepo
+assert_log_contains "неизвестное имя удаляется как deb" "apt-get remove -y -- notinrepo"
 check_rc "fake multi remove spi alias" 0 env PATH="$FAKE:$PATH" spi remove --spi pkg-three pkg-four
 assert_log_contains "alias --spi удаляет несколько пакетов" "apt-get remove -y -- pkg-three pkg-four"
 check_rc "fake multi remove deb alias" 0 env PATH="$FAKE:$PATH" spi remove --deb pkg-five pkg-six
 assert_log_contains "alias --deb удаляет несколько пакетов" "apt-get remove -y -- pkg-five pkg-six"
 check_rc "fake run из контейнера" 0 env PATH="$FAKE:$PATH" spi run testpkg
+assert_log_contains "наличие программы проверяется через sh -c" "sh -c command -v"
 check_rc "fake flatpak install" 0 env PATH="$FAKE:$PATH" spi install --flatpak org.test.App
 assert_log_contains "flatpak install вызван" "flatpak install --system -y flathub org.test.App"
 check_rc "fake flatpak remove" 0 env PATH="$FAKE:$PATH" spi remove --flatpak org.test.App
@@ -596,7 +790,7 @@ assert_log_not_contains "apt-get при update --help не вызывался" "
 check_rc "fake update" 0 env PATH="$FAKE:$PATH" spi update
 assert_log_contains "apt-get update вызван" "apt-get update"
 assert_log_contains "apt-get upgrade вызван" "apt-get upgrade -y"
-assert_log_contains "flatpak update вызван" "flatpak update -y"
+assert_log_contains "flatpak update вызван" "flatpak update --system -y"
 assert_log_contains "dnf update вызван" "sudo dnf update -y"
 assert_log_contains "pacman -Syu вызван" "sudo pacman -Syu --noconfirm"
 
@@ -673,7 +867,12 @@ PY
 
 echo "== Регрессионные проверки =="
 for regression in repo-url cleanup-no-shell archive-catalogue catalog-stats \
-    flatpak-parsing flatpak-updates downloaded-path flatpak-scope error-handling; do
+    flatpak-parsing flatpak-updates downloaded-path flatpak-scope \
+    spi-installed-heuristics ops-env ops-queue catalog-dedup \
+    catalogue-load-once icons-shutdown tui-unicode-key gui-update-queue \
+    gui-operation-app flatpak-category cache-safety task-wait-timeout \
+    registry-lookup search-blob-cache gui-fallback install-local \
+    update-app-commands error-handling; do
     check_rc "regression: $regression" 0 python3 tests/regressions.py "$regression"
 done
 
@@ -725,7 +924,7 @@ check_rc "spi help упоминает магазин" 0 \
 check_rc "список пакетов не перезаписан обновлением" 0 sh -c \
     "! grep -q 'Обновлено автоматически SPM' packages.txt"
 check_rc "версия пакета — pre-release-v4" 0 \
-    grep -q '4.3.0~pre-release-v4-1' packaging/control
+    grep -q '4.3.0~pre-release-v4-2' packaging/control
 check_rc "в control есть GTK-зависимости" 0 \
     grep -q 'gir1.2-gtk-3.0' packaging/control
 check_rc "repo-update по умолчанию — upstream Kolyadual" 0 \
@@ -742,6 +941,12 @@ if command -v lintian >/dev/null 2>&1; then
 else
     echo "  skip lintian (не установлен)"
 fi
+
+echo "== Удаление пакета =="
+check_rc "purge пакета" 0 apt-get purge -y spi
+assert_no_file "/etc/spi удалён при purge" "/etc/spi"
+assert_no_file "/var/cache/spi удалён при purge" "/var/cache/spi"
+assert_no_file "/usr/bin/spi удалён" "/usr/bin/spi"
 
 cleanup
 trap - EXIT

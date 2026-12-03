@@ -358,6 +358,14 @@ class IconProvider:
         digest = hashlib.sha1(domain.encode("utf-8")).hexdigest()[:16]
         return os.path.join(self.cache_dir, "fav-%s.ico" % digest)
 
+    def shutdown(self) -> None:
+        """Останавливает пул иконок; повторный вызов безопасен."""
+        pool = self._pool
+        if pool is None:
+            return
+        self._pool = None
+        pool.shutdown(wait=False, cancel_futures=True)
+
     def load_remote(self, app: App, size: Optional[int], callback) -> None:
         """Фоновая загрузка favicon; callback(app, pixbuf) вызывается в главном потоке."""
         domain = self._domain_for(app)
@@ -384,7 +392,13 @@ class IconProvider:
             if pixbuf is not None:
                 GLib.idle_add(callback, app, pixbuf)
 
-        self._pool.submit(worker)
+        pool = self._pool
+        if pool is None:
+            return
+        try:
+            pool.submit(worker)
+        except RuntimeError:
+            pass
 
     @staticmethod
     def _download_favicon(domain: str, target: str) -> bool:

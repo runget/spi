@@ -18,6 +18,11 @@ SOURCE_LABELS = {
     SOURCE_APT: "APT",
     SOURCE_FLATPAK: "Flatpak",
     SOURCE_DRIVERS: "Драйверы",
+    # Виртуальные источники раздела «Обновления».
+    "apt-update": "APT",
+    "flatpak-update": "Flatpak",
+    "yum-update": "Fedora",
+    "aur-update": "Arch",
 }
 
 CATEGORY_ALL = "all"
@@ -102,6 +107,7 @@ class App:
         "removable",
         "extra",
         "packages",
+        "_search_blob",
     )
 
     def __init__(
@@ -133,6 +139,7 @@ class App:
         self.removable = removable
         self.extra = extra
         self.packages = list(packages or [])
+        self._search_blob: Optional[str] = None
 
     # -- свойства ---------------------------------------------------------
 
@@ -159,16 +166,25 @@ class App:
 
     @property
     def search_blob(self) -> str:
-        parts = [
-            self.name,
-            self.developer,
-            self.description,
-            self.category,
-            self.source_label,
-            self.identifier,
-            " ".join(self.packages),
-        ]
-        return " ".join(part for part in parts if part).lower()
+        """Строка для поиска; считается один раз.
+
+        Каталог — десятки тысяч приложений, и поиск идёт на каждое нажатие:
+        пересборка строки каждый раз заметно тормозила ввод.
+        """
+        blob = self._search_blob
+        if blob is None:
+            parts = [
+                self.name,
+                self.developer,
+                self.description,
+                self.category,
+                self.source_label,
+                self.identifier,
+                " ".join(self.packages),
+            ]
+            blob = " ".join(part for part in parts if part).lower()
+            self._search_blob = blob
+        return blob
 
     # -- сериализация -----------------------------------------------------
 
@@ -202,7 +218,12 @@ class Catalog:
         return len(self.apps)
 
     def extend(self, apps: Iterable[App]) -> None:
-        self.apps.extend(apps)
+        seen = {app.key for app in self.apps}
+        for app in apps:
+            if app.key in seen:
+                continue
+            seen.add(app.key)
+            self.apps.append(app)
 
     def clear(self) -> None:
         self.apps = []

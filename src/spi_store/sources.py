@@ -228,7 +228,7 @@ def flatpak_category(identifier: str, name: str) -> str:
         (("video", "kdenlive", "shotcut", "player"), "video"),
         (("game", "steam", "lutris", "heroic"), "games"),
         (("code", "ide", "editor", "studio"), "development"),
-        (("browser", "firefox", "chrome", "chromium"), "internet"),
+        (("browser", "firefox", "chrome", "chromium"), "browser"),
         (("office", "document", "writer", "calc", "presentation"), "office"),
         (("chat", "telegram", "discord", "signal"), "communication"),
         (("vpn", "network", "proxy"), "network"),
