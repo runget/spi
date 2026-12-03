@@ -176,6 +176,22 @@ class CursesUI:
             sys.stderr.write("[!] Не удалось запустить полноэкранный режим: %s\n" % exc)
             return FALLBACK
 
+    def read_key(self) -> int:
+        """Читает клавишу, включая многобайтовые (кириллица).
+
+        getch() отдаёт только байт и режет UTF-8; get_wch() возвращает
+        символ строкой, его код и передаём дальше.
+        """
+        try:
+            key = self.stdscr.get_wch()
+        except curses.error:
+            return -1
+        if isinstance(key, str):
+            if len(key) == 1:
+                return ord(key)
+            return -1
+        return int(key)
+
     def _main(self, stdscr) -> int:
         self.stdscr = stdscr
         self._setup()
@@ -184,7 +200,7 @@ class CursesUI:
         while self.running:
             self.draw()
             try:
-                key = stdscr.getch()
+                key = self.read_key()
             except curses.error:
                 key = -1
             if key != -1:
@@ -781,7 +797,9 @@ class CursesUI:
         if key == curses.KEY_RIGHT:
             self.search_cursor = min(len(self.search_input), self.search_cursor + 1)
             return
-        if 32 <= key <= 126:
+        # Спецклавиши curses (KEY_MIN..KEY_MAX) не текст; всё остальное,
+        # включая кириллицу (коды > 511), — печатный символ.
+        if key >= 32 and key != 127 and not (curses.KEY_MIN <= key <= curses.KEY_MAX):
             self.search_input = self.search_input[: self.search_cursor] + chr(key) + self.search_input[self.search_cursor:]
             self.search_cursor += 1
 
@@ -874,6 +892,13 @@ class CursesUI:
             self.start_task(self.actions.cleanup_cache(), "Очистка кэша")
             return
         if key == ord("R"):
+            self.set_message("[..] Перечитываю каталог…")
+            if self.loader is not None:
+                self.loader.reload()
+            elif self.index is not None:
+                self.index.refresh()
+                for app in self.catalog.apps:
+                    app.installed = self.index.is_installed(app)
             self.refresh_view(reset=True)
             self.rebuild_sidebar()
             self.set_message("[OK] Каталог перечитан: %d приложений" % len(self.catalog))
@@ -1011,8 +1036,8 @@ class CursesUI:
         if app.installed:
             self.set_message("[i] %s уже установлен" % app.name)
             return
-        self.task_app = app
-        self.start_task(self.actions.install(app), "Установка %s" % app.name)
+        if self.start_task(self.actions.install(app), "Установка %s" % app.name):
+            self.task_app = app
 
     def start_remove(self) -> None:
         app = self.current_app()
@@ -1030,8 +1055,8 @@ class CursesUI:
                 "err",
             )
             return
-        self.task_app = app
-        self.start_task(self.actions.remove(app, packages), "Удаление %s" % app.name)
+        if self.start_task(self.actions.remove(app, packages), "Удаление %s" % app.name):
+            self.task_app = app
 
     def start_download(self) -> None:
         app = self.current_app()
@@ -1040,16 +1065,17 @@ class CursesUI:
         if app.source != SOURCE_SPI:
             self.set_message("[i] Загрузка доступна только для пакетов SPI")
             return
-        self.task_app = app
-        self.start_task(self.actions.download(app), "Загрузка %s" % app.name)
+        if self.start_task(self.actions.download(app), "Загрузка %s" % app.name):
+            self.task_app = app
 
-    def start_task(self, task: Task, title: str) -> None:
+    def start_task(self, task: Task, title: str) -> bool:
         if self.task and self.task.running:
             self.set_message("[!] Дождитесь окончания текущей операции", "warn")
-            return
+            return False
         self.task = task
         self.task_lines = []
         self.log_lines.append("[..] %s" % title)
+        return True
 
     def pump_task(self) -> None:
         if not self.task:
@@ -1072,9 +1098,7 @@ class CursesUI:
 
     def after_task(self, code: int, task: Optional[Task] = None, app: Optional[App] = None) -> None:
         """Обновляет состояние установленных пакетов после операции."""
-        if code != 0:
-            return
-        if app is not None:
+        if code == 0 and app is not None:
             self.actions.after_task(task, app)
         if self.index is not None:
             self.index.refresh()
@@ -1099,8 +1123,9 @@ class CursesUI:
         self.dialog_result = None
         while self.dialog is not None:
             self.draw()
+            self.pump_task()
             try:
-                key = self.stdscr.getch()
+                key = self.read_key()
             except curses.error:
                 key = -1
             if key == -1:

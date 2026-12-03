@@ -160,6 +160,16 @@ class CatalogueLoader:
         for app in self.catalog.apps:
             app.installed = self.index.is_installed(app)
 
+    def reload(self) -> None:
+        """Перечитывает каталог по требованию (клавиша R в TUI)."""
+        with self._slow_lock:
+            self._slow_started = False
+            self.done = False
+            self._slow_done.clear()
+        self.load_fast()
+        self.load_slow()
+        self.poll()
+
     def poll(self) -> bool:
         """Забирает результаты фоновой загрузки. True, если данные изменились."""
         with self._lock:

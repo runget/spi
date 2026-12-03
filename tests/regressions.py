@@ -302,11 +302,12 @@ def check_catalogue_load_once() -> None:
         loader.load_slow()
         loader.load_slow()
         loader.load_all()
+        loader.reload()
     finally:
         cli.load_apt_packages = original_apt
         cli.load_flatpak_apps = original_flatpak
-    if calls != {"apt": 1, "flatpak": 1}:
-        fail("каталог загружен повторно: %r" % calls)
+    if calls != {"apt": 2, "flatpak": 2}:
+        fail("каталог загружен неверное число раз: %r" % calls)
 
 
 def check_icons_shutdown() -> None:
@@ -318,6 +319,33 @@ def check_icons_shutdown() -> None:
     if provider._pool is not None:
         fail("пул иконок не остановлен")
     provider.shutdown()
+
+
+def check_tui_unicode_key() -> None:
+    """read_key возвращает код кириллического символа, а не байт."""
+    from spi_store.ui_curses import CursesUI
+
+    class FakeScreen:
+        def __init__(self, value):
+            self.value = value
+
+        def get_wch(self):
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    import curses
+
+    ui = object.__new__(CursesUI)
+    ui.stdscr = FakeScreen("ф")
+    if ui.read_key() != ord("ф"):
+        fail("read_key не декодировал кириллицу")
+    ui.stdscr = FakeScreen(curses.KEY_UP)
+    if ui.read_key() != curses.KEY_UP:
+        fail("read_key испортил спецклавишу")
+    ui.stdscr = FakeScreen(curses.error("нет ввода"))
+    if ui.read_key() != -1:
+        fail("read_key не вернул -1 при отсутствии ввода")
 
 
 def check_error_handling() -> None:
@@ -373,6 +401,7 @@ CHECKS = {
     "catalog-dedup": check_catalog_dedup,
     "catalogue-load-once": check_catalogue_load_once,
     "icons-shutdown": check_icons_shutdown,
+    "tui-unicode-key": check_tui_unicode_key,
     "error-handling": check_error_handling,
 }
 

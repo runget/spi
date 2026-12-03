@@ -756,7 +756,7 @@ echo "== Регрессионные проверки =="
 for regression in repo-url cleanup-no-shell archive-catalogue catalog-stats \
     flatpak-parsing flatpak-updates downloaded-path flatpak-scope \
     spi-installed-heuristics ops-env ops-queue catalog-dedup \
-    catalogue-load-once icons-shutdown error-handling; do
+    catalogue-load-once icons-shutdown tui-unicode-key error-handling; do
     check_rc "regression: $regression" 0 python3 tests/regressions.py "$regression"
 done
 

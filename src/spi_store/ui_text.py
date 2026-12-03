@@ -309,6 +309,12 @@ class TextUI:
         packages = None
         if self.index is not None:
             packages = self.index.candidates_for(app)
+        if app.source == SOURCE_SPI and not packages:
+            self.set_message(
+                "[!] Не удалось определить deb-пакет для %s — удалите вручную" % app.name,
+                "err",
+            )
+            return
         if not self.confirm("Удалить %s?" % app.name):
             self.set_message("[i] Удаление отменено")
             return
