@@ -1,0 +1,53 @@
+name: build
+
+# Сборка пакета и полный smoke-набор на каждый push и pull request.
+# Локально то же самое: ./build.sh /tmp/dist && sudo apt-get install -y /tmp/dist/*.deb
+#                 && sudo bash tests/smoke.sh
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Зависимости сборки и тестов
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dpkg-dev lintian shellcheck \
+            python3-requests python3-gi gir1.2-gtk-3.0 \
+            curl ca-certificates
+
+      - name: Сборка deb
+        run: ./build.sh "$RUNNER_TEMP/dist"
+
+      - name: Установка пакета
+        run: sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
+
+      - name: Smoke-тесты
+        # SUDO_USER сбивает SPI_RUN_USER и меняет ветки as_user; на VPS тесты
+        # идут от настоящего root, поэтому здесь тоже его убираем.
+        run: sudo bash -c 'unset SUDO_USER; bash tests/smoke.sh'
+
+      - name: lintian (подробно, не блокирует)
+        run: lintian "$RUNNER_TEMP"/dist/*.deb || true
+
+      - name: Сохранить пакет и суммы
+        uses: actions/upload-artifact@v4
+        with:
+          name: spi-deb
+          path: |
+            ${{ runner.temp }}/dist/*.deb
+            ${{ runner.temp }}/dist/SHA256SUMS
+          if-no-files-found: error

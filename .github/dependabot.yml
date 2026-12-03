@@ -1,0 +1,11 @@
+version: 2
+# Обновления GitHub Actions. Включаются в Settings → Code security →
+# Dependabot, но конфигурация должна лежать в репозитории заранее.
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"

@@ -203,6 +203,377 @@ def check_flatpak_scope() -> None:
         fail("flatpak_scope вернул %r вместо %r" % (StoreActions.flatpak_scope(), expected))
 
 
+def check_spi_install_heuristics() -> None:
+    """Эвристика не даёт удалять чужой пакет по похожему имени."""
+    from spi_store.installed import InstalledIndex
+    from spi_store.model import SOURCE_SPI, App
+
+    index = InstalledIndex()
+    app = App(name="chrome", source=SOURCE_SPI, identifier="https://example.org/chrome.deb")
+
+    index.dpkg = {"chrome-gnome-shell": "ii"}
+    index.resolved = {}
+    candidates = index.candidates_for(app)
+    if candidates:
+        fail("candidates_for(chrome) вернул %r при установленном chrome-gnome-shell" % candidates)
+    if not index.is_installed(app):
+        fail("эвристика не отметила chrome установленным для индикатора")
+
+    index.dpkg = {"google-chrome-stable": "ii"}
+    candidates = index.candidates_for(app)
+    if candidates != ["google-chrome-stable"]:
+        fail("resolved/KNOWN не сработал: %r" % candidates)
+
+
+def check_gui_ops_env() -> None:
+    """DEBIAN_FRONTEND передаётся внутри команды, а не в env процесса."""
+    from spi_store.gui.ops import OperationRunner
+
+    runner = OperationRunner()
+    command = runner.wrap(["spi", "install", "--apt", "x"], True)
+    if not command or "DEBIAN_FRONTEND=noninteractive" not in command:
+        fail("wrap не передаёт DEBIAN_FRONTEND: %r" % command)
+    if command.index("DEBIAN_FRONTEND=noninteractive") > command.index("spi"):
+        fail("переменная оказалась после команды: %r" % command)
+    if runner.wrap(["true"], False) != ["true"]:
+        fail("wrap изменил непривилегированную команду")
+
+
+def check_gui_ops_queue() -> None:
+    """События операции идут в её очередь, а не в очередь новой операции."""
+    import queue as queue_module
+
+    from spi_store.gui.ops import Operation, OperationRunner
+
+    runner = OperationRunner()
+    foreign = queue_module.Queue()
+    mine = queue_module.Queue()
+    runner._queue = foreign
+    operation = Operation("test", ["true"])
+    runner._run(operation, ["true"], None, mine)
+    kinds = []
+    while not mine.empty():
+        kinds.append(mine.get_nowait()[0])
+    if "done" not in kinds:
+        fail("операция не положила done в переданную очередь")
+    if not foreign.empty():
+        fail("событие ушло в чужую очередь")
+
+
+def check_catalog_dedup() -> None:
+    """Catalog.extend не добавляет приложение с тем же ключом повторно."""
+    from spi_store.model import App, Catalog
+
+    catalog = Catalog()
+    app = App(name="dup", source="spi", identifier="https://example.org/dup.deb")
+    catalog.extend([app, app])
+    if len(catalog) != 1:
+        fail("дубликат добавлен: %d записей" % len(catalog))
+    catalog.extend([app])
+    if len(catalog) != 1:
+        fail("повторный extend добавил дубликат: %d записей" % len(catalog))
+    catalog.extend([App(name="dup", source="apt", identifier="dup")])
+    if len(catalog) != 2:
+        fail("разные источники с одним именем склеены: %d записей" % len(catalog))
+
+
+def check_catalogue_load_once() -> None:
+    """load_slow не запускает загрузку APT/Flatpak второй раз."""
+    import types
+
+    import spi_store.cli as cli
+
+    calls = {"apt": 0, "flatpak": 0}
+    original_apt = cli.load_apt_packages
+    original_flatpak = cli.load_flatpak_apps
+
+    def fake_apt():
+        calls["apt"] += 1
+        return []
+
+    def fake_flatpak():
+        calls["flatpak"] += 1
+        return []
+
+    cli.load_apt_packages = fake_apt
+    cli.load_flatpak_apps = fake_flatpak
+    try:
+        loader = cli.CatalogueLoader(types.SimpleNamespace(no_apt=False, no_flatpak=False))
+        loader.load_slow()
+        loader.load_slow()
+        loader.load_all()
+        loader.reload()
+    finally:
+        cli.load_apt_packages = original_apt
+        cli.load_flatpak_apps = original_flatpak
+    if calls != {"apt": 2, "flatpak": 2}:
+        fail("каталог загружен неверное число раз: %r" % calls)
+
+
+def check_icons_shutdown() -> None:
+    """Пул иконок останавливается и повторный shutdown не падает."""
+    from spi_store.gui.icons import IconProvider
+
+    provider = IconProvider(cache_dir=tempfile.mkdtemp(prefix="spi-icons-"))
+    provider.shutdown()
+    if provider._pool is not None:
+        fail("пул иконок не остановлен")
+    provider.shutdown()
+
+
+def check_tui_unicode_key() -> None:
+    """read_key возвращает код кириллического символа, а не байт."""
+    from spi_store.ui_curses import CursesUI
+
+    class FakeScreen:
+        def __init__(self, value):
+            self.value = value
+
+        def get_wch(self):
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    import curses
+
+    ui = object.__new__(CursesUI)
+    ui.stdscr = FakeScreen("ф")
+    if ui.read_key() != ord("ф"):
+        fail("read_key не декодировал кириллицу")
+    ui.stdscr = FakeScreen(curses.KEY_UP)
+    if ui.read_key() != curses.KEY_UP:
+        fail("read_key испортил спецклавишу")
+    ui.stdscr = FakeScreen(curses.error("нет ввода"))
+    if ui.read_key() != -1:
+        fail("read_key не вернул -1 при отсутствии ввода")
+
+
+def check_gui_update_queue() -> None:
+    """Очередь обновлений останавливается на ошибке и не теряет задания."""
+    from spi_store.gui.window import StoreWindow
+
+    first = object()
+    second = object()
+    queue = [first, second]
+    if StoreWindow._next_update_operation(queue, True) is not first:
+        fail("очередь не отдала первую операцию")
+    if queue != [second]:
+        fail("очередь потеряла оставшиеся операции: %r" % queue)
+    if StoreWindow._next_update_operation(queue, False) is not None:
+        fail("после ошибки очередь продолжилась")
+    if queue:
+        fail("после ошибки очередь не очищена")
+    if StoreWindow._next_update_operation([], True) is not None:
+        fail("пустая очередь вернула операцию")
+
+
+def check_gui_operation_app() -> None:
+    """Приложение привязывается к операции, а не к окну."""
+    import inspect
+
+    from spi_store.gui.window import StoreWindow
+
+    parameters = inspect.signature(StoreWindow._start_operation).parameters
+    if "app" not in parameters:
+        fail("_start_operation не принимает приложение операции")
+    if "_operation_app" in StoreWindow.__init__.__code__.co_names:
+        fail("окно снова хранит одно приложение на все операции")
+
+
+def check_flatpak_category() -> None:
+    """Категория Flatpak существует в подписях, браузеры не делятся на две."""
+    from spi_store.model import CATEGORY_LABELS
+    from spi_store.sources import flatpak_category
+
+    for identifier in (
+        "org.mozilla.firefox",
+        "com.spotify.Client",
+        "org.videolan.VLC",
+        "com.visualstudio.code",
+        "org.telegram.desktop",
+        "org.gimp.GIMP",
+        "org.gnome.Terminal",
+        "org.example.Unknown",
+    ):
+        category = flatpak_category(identifier, identifier)
+        if category not in CATEGORY_LABELS:
+            fail("категории %r нет в CATEGORY_LABELS" % category)
+    if flatpak_category("org.mozilla.firefox", "Firefox") != "browser":
+        fail("браузер попал не в раздел browser")
+
+
+def check_cache_safety() -> None:
+    """Очистка кэша не запускается в системном каталоге."""
+    from spi_store.util import cache_dir_is_safe
+
+    for bad in ("/", "/etc", "/usr", "/usr/share", "/var", "/tmp", "/root", ""):
+        if cache_dir_is_safe(bad):
+            fail("каталог %r признан безопасным для очистки" % bad)
+    for good in ("/var/cache/spi/downloads", "/tmp/spi-test/downloads", "/root/.cache/spi/downloads"):
+        if not cache_dir_is_safe(good):
+            fail("рабочий каталог %r отвергнут" % good)
+
+
+def check_task_wait_timeout() -> None:
+    """Task.wait(timeout) возвращает 124, а не ждёт команду до конца."""
+    from spi_store.actions import Task
+
+    task = Task("sleep", ["sleep", "1"]).start()
+    code = task.wait(0.2)
+    if code != 124:
+        fail("wait(0.2) вернул %r вместо 124" % code)
+    if task.wait(5) != 0:
+        fail("команда не завершилась после таймаута")
+
+
+def check_registry_lookup() -> None:
+    """Реестр spm учитывается магазином: установка из терминала удаляется из GUI."""
+    import importlib
+
+    import spi_store.installed as installed_module
+    from spi_store.model import SOURCE_SPI, App
+
+    state = tempfile.mkdtemp(prefix="spi-registry-")
+    previous = os.environ.get(installed_module.REGISTRY_ENV)
+    os.environ[installed_module.REGISTRY_ENV] = state
+    try:
+        with open(os.path.join(state, "installed.tsv"), "w", encoding="utf-8") as handle:
+            handle.write("dropbox\tdropbox-nvidia\n")
+        index = installed_module.InstalledIndex()
+        index.dpkg = {"dropbox-nvidia": "ii"}
+        index.resolved = {}
+        app = App(name="dropbox", source=SOURCE_SPI,
+                  identifier="https://example.org/dropbox.deb")
+        candidates = index.candidates_for(app)
+        if candidates != ["dropbox-nvidia"]:
+            fail("реестр spm не учтён: %r" % candidates)
+        index.dpkg = {}
+        if index.candidates_for(app):
+            fail("реестр вернул неустановленный пакет")
+    finally:
+        if previous is None:
+            os.environ.pop(installed_module.REGISTRY_ENV, None)
+        else:
+            os.environ[installed_module.REGISTRY_ENV] = previous
+
+
+def check_search_blob_cache() -> None:
+    """search_blob считается один раз, но содержит все поля."""
+    from spi_store.model import App
+
+    app = App(name="Chrome", developer="Google", description="Browser",
+              category="browser", identifier="google-chrome-stable")
+    first = app.search_blob
+    if app.search_blob is not first:
+        fail("search_blob пересчитывается при каждом обращении")
+    for word in ("chrome", "google", "browser", "google-chrome-stable"):
+        if word not in first:
+            fail("search_blob не содержит %r: %r" % (word, first))
+
+
+def check_gui_fallback() -> None:
+    """Без GTK или дисплея spi store уходит в терминальный режим, а не падает."""
+    import sys as _sys
+
+    from spi_store import cli
+
+    repo = tempfile.mkdtemp(prefix="spi-fallback-")
+    with open(os.path.join(repo, "packages.txt"), "w", encoding="utf-8") as handle:
+        handle.write("good|Test|Test package|http://example.org/good.deb|test\n")
+
+    keys = ("SPI_REPO_DIR", "SPI_STORE_STATE_DIR", "DISPLAY", "WAYLAND_DISPLAY")
+    saved_env = {key: os.environ.get(key) for key in keys}
+    saved_funcs = (cli.interactive, cli.run_tui)
+    missing = object()
+    saved_gui = _sys.modules.get("spi_store.gui.main", missing)
+    try:
+        os.environ["SPI_REPO_DIR"] = repo
+        os.environ["SPI_STORE_STATE_DIR"] = os.path.join(repo, "state")
+
+        calls = []
+
+        def fake_tui(loader, actions, args):
+            calls.append("tui")
+            return 7
+
+        cli.interactive = lambda: True
+        cli.run_tui = fake_tui
+
+        # 1. GTK нет: import gui.main падает, но магазин открывается в TUI.
+        _sys.modules["spi_store.gui.main"] = None
+        os.environ["DISPLAY"] = ":0"
+        os.environ.pop("WAYLAND_DISPLAY", None)
+        if cli.main([]) != 7 or not calls:
+            fail("без GTK spi store не перешёл в терминальный режим")
+
+        # 2. GTK есть, но дисплея нет — то же самое.
+        if saved_gui is missing:
+            _sys.modules.pop("spi_store.gui.main", None)
+        else:
+            _sys.modules["spi_store.gui.main"] = saved_gui
+        os.environ.pop("DISPLAY", None)
+        os.environ.pop("WAYLAND_DISPLAY", None)
+        before = len(calls)
+        if cli.main([]) != 7 or len(calls) == before:
+            fail("без дисплея spi store не перешёл в терминальный режим")
+    finally:
+        cli.interactive, cli.run_tui = saved_funcs
+        if saved_gui is missing:
+            _sys.modules.pop("spi_store.gui.main", None)
+        else:
+            _sys.modules["spi_store.gui.main"] = saved_gui
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def check_install_local() -> None:
+    """Установка локального файла проверяет путь и тип до запуска команды."""
+    from spi_store.actions import StoreActions
+
+    actions = StoreActions(host=None)
+    task = actions.install_local("/nonexistent/spi-test.deb")
+    if task.wait(1) != 1 or "не найден" not in "\n".join(task.output):
+        fail("install_local не сообщил об отсутствующем файле")
+
+    work = tempfile.mkdtemp(prefix="spi-local-")
+    bad = os.path.join(work, "notes.txt")
+    with open(bad, "w", encoding="utf-8") as handle:
+        handle.write("x")
+    task = actions.install_local(bad)
+    if task.wait(1) != 1 or "Поддерживаются" not in "\n".join(task.output):
+        fail("install_local принял неподдерживаемый файл")
+
+
+def check_update_app_commands() -> None:
+    """Обновление пакета строит команду под свой источник."""
+    from unittest import mock
+
+    from spi_store.actions import StoreActions, Task
+    from spi_store.model import App
+
+    actions = StoreActions(host=None)
+    with mock.patch.object(Task, "start", lambda self: self):
+        flatpak = actions.update_app(
+            App(name="Example", source="flatpak-update", identifier="org.example.App")
+        )
+        if flatpak.argv[:2] != ["flatpak", "update"] or not {"--system", "--user"} & set(flatpak.argv):
+            fail("неверная команда обновления Flatpak: %r" % flatpak.argv)
+        apt = actions.update_app(
+            App(name="htop", source="apt-update", identifier="htop")
+        )
+        if apt.argv[-2:] != ["--only-upgrade", "htop"]:
+            fail("неверная команда обновления APT: %r" % apt.argv)
+        bad = actions.update_app(
+            App(name="evil", source="apt-update", identifier="--dangerous")
+        )
+        bad.poll()
+        if bad.returncode != 1 or "Некорректное имя" not in "\n".join(bad.output):
+            fail("update_app принял некорректное имя пакета")
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -210,7 +581,7 @@ def check_error_handling() -> None:
         binary = "/usr/bin/spi"
     scenarios = [
         (["install", "--apt"], 2),
-        (["install", "--apt", "-y"], 1),
+        (["install", "--apt", "-y"], 2),
         (["remove", "--apt"], 2),
         (["install", "--archive", "/nonexistent/spi-test.tar.gz"], 1),
         (["install", "--flatpak", "../evil"], 1),
@@ -250,6 +621,23 @@ CHECKS = {
     "flatpak-updates": check_flatpak_updates_columns,
     "downloaded-path": check_downloaded_path_parser,
     "flatpak-scope": check_flatpak_scope,
+    "spi-installed-heuristics": check_spi_install_heuristics,
+    "ops-env": check_gui_ops_env,
+    "ops-queue": check_gui_ops_queue,
+    "catalog-dedup": check_catalog_dedup,
+    "catalogue-load-once": check_catalogue_load_once,
+    "icons-shutdown": check_icons_shutdown,
+    "tui-unicode-key": check_tui_unicode_key,
+    "gui-update-queue": check_gui_update_queue,
+    "gui-operation-app": check_gui_operation_app,
+    "flatpak-category": check_flatpak_category,
+    "cache-safety": check_cache_safety,
+    "task-wait-timeout": check_task_wait_timeout,
+    "registry-lookup": check_registry_lookup,
+    "search-blob-cache": check_search_blob_cache,
+    "gui-fallback": check_gui_fallback,
+    "install-local": check_install_local,
+    "update-app-commands": check_update_app_commands,
     "error-handling": check_error_handling,
 }
 

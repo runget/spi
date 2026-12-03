@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import threading
 from typing import List, Optional
@@ -42,6 +43,8 @@ EPILOG = """\
   spi store json               каталог в JSON
   spi store search <запрос>    поиск по каталогу
   spi store update             обновить список пакетов репозитория
+  spi store updates            показать доступные обновления
+  spi store upgrade            обновить APT, Flatpak и контейнеры (нужен root)
 
 Примеры:
   spi store
@@ -49,9 +52,10 @@ EPILOG = """\
   spi store list --category games
   spi store search chrome
   spi store json --source spi
+  spi store updates
 """
 
-COMMANDS = ("gui", "tui", "list", "json", "search", "update")
+COMMANDS = ("gui", "tui", "list", "json", "search", "update", "updates", "upgrade")
 ALIASES = {
     "text": "tui",
     "terminal": "tui",
@@ -104,6 +108,9 @@ class CatalogueLoader:
         self._thread: Optional[threading.Thread] = None
         self._pending: List[App] = []
         self._lock = threading.Lock()
+        self._slow_lock = threading.Lock()
+        self._slow_started = False
+        self._slow_done = threading.Event()
 
     # -- загрузка ---------------------------------------------------------
 
@@ -114,27 +121,41 @@ class CatalogueLoader:
         self.mark_installed()
 
     def load_slow(self) -> None:
-        options = self.options
-        if options is not None and getattr(options, "no_apt", False):
-            apt_apps = []
-        else:
-            apt_apps = load_apt_packages()
-        with self._lock:
-            self._pending.extend(apt_apps)
-        if options is not None and getattr(options, "no_flatpak", False):
-            flatpak_apps = []
-        else:
-            flatpak_apps = load_flatpak_apps()
-        with self._lock:
-            self._pending.extend(flatpak_apps)
-        self.done = True
+        # Идемпотентно: и фоновый поток, и текстовый fallback могут позвать
+        # загрузку; второй вызов не должен тянуть каталог APT/Flatpak снова.
+        with self._slow_lock:
+            if self._slow_started:
+                return
+            self._slow_started = True
+        try:
+            options = self.options
+            if options is not None and getattr(options, "no_apt", False):
+                apt_apps = []
+            else:
+                apt_apps = load_apt_packages()
+            with self._lock:
+                self._pending.extend(apt_apps)
+            if options is not None and getattr(options, "no_flatpak", False):
+                flatpak_apps = []
+            else:
+                flatpak_apps = load_flatpak_apps()
+            with self._lock:
+                self._pending.extend(flatpak_apps)
+        finally:
+            self.done = True
+            self._slow_done.set()
 
     def start_background(self) -> None:
         self._thread = threading.Thread(target=self.load_slow, name="spi-store-catalogue", daemon=True)
         self._thread.start()
 
     def load_all(self) -> None:
-        self.load_slow()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            # Не запускаем вторую загрузку: дожидаемся той, что уже идёт.
+            self._slow_done.wait()
+        else:
+            self.load_slow()
         self.poll()
 
     # -- обновление состояния --------------------------------------------
@@ -142,6 +163,16 @@ class CatalogueLoader:
     def mark_installed(self) -> None:
         for app in self.catalog.apps:
             app.installed = self.index.is_installed(app)
+
+    def reload(self) -> None:
+        """Перечитывает каталог по требованию (клавиша R в TUI)."""
+        with self._slow_lock:
+            self._slow_started = False
+            self.done = False
+            self._slow_done.clear()
+        self.load_fast()
+        self.load_slow()
+        self.poll()
 
     def poll(self) -> bool:
         """Забирает результаты фоновой загрузки. True, если данные изменились."""
@@ -180,8 +211,9 @@ def print_catalog(catalog: Catalog, options) -> int:
             app.state_label,
         ])
     if not rows:
+        # Пустой результат — не ошибка: каталог мог не содержать совпадений.
         sys.stdout.write("Ничего не найдено\n")
-        return 1
+        return 0
     header = ["№", "Название", "Разработчик", "Источник", "Размер", "Состояние"]
     for line in format_table(rows, header):
         sys.stdout.write(line + "\n")
@@ -203,6 +235,36 @@ def run_update(actions: StoreActions) -> int:
     else:
         sys.stderr.write("[!] Не удалось обновить список пакетов (код %d)\n" % code)
     return code
+
+
+def run_updates() -> int:
+    """Печатает доступные обновления APT, Flatpak и контейнеров."""
+    from .gui.catalogue import list_updates
+
+    apps = list_updates()
+    if not apps:
+        sys.stdout.write("Обновлений нет\n")
+        return 0
+    rows = [
+        [str(index), elide(app.name, 40), app.source_label, app.version or "-"]
+        for index, app in enumerate(apps, 1)
+    ]
+    for line in format_table(rows, ["№", "Пакет", "Источник", "Версия"]):
+        sys.stdout.write(line + "\n")
+    sys.stdout.write(
+        "\nВсего обновлений: %d. Обновить всё: sudo spi update\n" % len(apps)
+    )
+    return 0
+
+
+def run_upgrade() -> int:
+    """Полное обновление системы через `spi update` (нужен root)."""
+    if os.geteuid() != 0:
+        sys.stderr.write("[!] Для обновления нужны права root: sudo spi update\n")
+        return 2
+    from .gui.commands import spi_binary
+
+    return subprocess.call([spi_binary(), "update"])
 
 
 def apply_options(ui, args) -> None:
@@ -230,6 +292,46 @@ def split_command(argv: List[str]) -> tuple:
         if head in ALIASES:
             return ALIASES[head], True, argv[1:]
     return "gui", False, argv
+
+
+def interactive() -> bool:
+    """Есть ли терминал, в котором можно показать полноэкранный режим."""
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, OSError):
+        return False
+
+
+def run_tui(loader, actions, args) -> int:
+    """Полноэкранный режим, с откатом на текстовое меню."""
+    from .ui_text import TextUI
+
+    try:
+        from .ui_curses import CursesUI
+    except ImportError:
+        CursesUI = None
+
+    if CursesUI is None or args.text or not interactive():
+        loader.load_all()
+        ui = TextUI(loader.catalog, actions, args, loader.index)
+        actions.host = ui
+        apply_options(ui, args)
+        return ui.run()
+
+    ui = CursesUI(loader.catalog, actions, args, loader.index)
+    actions.host = ui
+    ui.loader = loader
+    apply_options(ui, args)
+    loader.start_background()
+    code = ui.run()
+    if code == CursesUI.FALLBACK:
+        sys.stderr.write("[i] полноэкранный режим недоступен, используется текстовый режим\n")
+        loader.load_all()
+        ui = TextUI(loader.catalog, actions, args, loader.index)
+        actions.host = ui
+        apply_options(ui, args)
+        return ui.run()
+    return code
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -271,44 +373,28 @@ def main(argv: Optional[List[str]] = None) -> int:
         loader.load_all()
         return run_update(actions)
 
+    if command == "updates":
+        return run_updates()
+
+    if command == "upgrade":
+        return run_upgrade()
+
     if command in ("list", "json", "search"):
         loader.load_all()
         return print_catalog(loader.catalog, args)
 
     if command == "tui":
-        try:
-            from .ui_curses import CursesUI
-        except ImportError:
-            CursesUI = None
-
-        if CursesUI is None or args.text or not sys.stdout.isatty() or not sys.stdin.isatty():
-            from .ui_text import TextUI
-
-            loader.load_all()
-            ui = TextUI(loader.catalog, actions, args, loader.index)
-            actions.host = ui
-            apply_options(ui, args)
-            return ui.run()
-
-        ui = CursesUI(loader.catalog, actions, args, loader.index)
-        actions.host = ui
-        ui.loader = loader
-        apply_options(ui, args)
-        loader.start_background()
-        code = ui.run()
-        if code == CursesUI.FALLBACK:
-            sys.stderr.write("[i] полноэкранный режим недоступен, используется текстовый режим\n")
-            loader.load_all()
-            ui = TextUI(loader.catalog, actions, args, loader.index)
-            actions.host = ui
-            apply_options(ui, args)
-            return ui.run()
-        return code
+        return run_tui(loader, actions, args)
 
     # Графический режим
     try:
         from .gui.main import main as gui_main
-    except ImportError as exc:
+    except Exception as exc:  # noqa: BLE001 — сломанный GTK не должен мешать TUI
+        # GTK в Recommends: без него (или со сломанными typelib) магазин
+        # должен работать, а не падать с трассировкой.
+        if interactive():
+            sys.stderr.write("[i] Графический режим недоступен (%s), открываю терминальный.\n" % exc)
+            return run_tui(loader, actions, args)
         sys.stderr.write(
             "[!] Графический режим недоступен: %s\n"
             "    Установите python3-gi и gir1.2-gtk-3.0 либо используйте: spi store tui\n" % exc
@@ -316,6 +402,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        if interactive():
+            sys.stderr.write("[i] Дисплей не найден, открываю терминальный режим.\n")
+            return run_tui(loader, actions, args)
         sys.stderr.write(
             "[!] Графическому режиму нужен дисплей.\n"
             "    В терминале без графики используйте: spi store tui\n"

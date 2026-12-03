@@ -14,6 +14,7 @@ import shutil
 from typing import Dict, List, Optional, Sequence
 
 from ..model import App, SOURCE_APT, SOURCE_DRIVERS, SOURCE_FLATPAK, SOURCE_SPI
+from ..util import cache_dir_is_safe
 
 SPI_DIR = "/usr/share/spi"
 
@@ -227,6 +228,12 @@ def update_system() -> Operation:
 
 def cleanup_cache() -> Operation:
     directory = download_dir()
+    if not cache_dir_is_safe(directory):
+        return Operation(
+            "Очистка кэша отменена",
+            ["true"],
+            description="Небезопасный каталог кэша: %s" % directory,
+        )
     return Operation(
         "Очистка кэша загрузок",
         [

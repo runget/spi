@@ -1,0 +1,2 @@
+# doctor только проверяет, свободна ли блокировка apt/dpkg; база dpkg не читается.
+spi: uses-dpkg-database-directly [usr/bin/spi]

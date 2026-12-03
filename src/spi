@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPI - System Package Installer
-# Version 4.3.0~pre-release-v4-1 (fork of SPI 2.0 by Kolyadual)
+# Version 4.3.0~pre-release-v4-2 (fork of SPI 2.0 by Kolyadual)
 # License: GPL-3.0-or-later
 
 set -o pipefail
 
-VERSION="4.3.0~pre-release-v4-1"
+VERSION="4.3.0~pre-release-v4-2"
 SPI_LIBDIR="${SPI_LIBDIR:-/usr/share/spi}"
 SPM="${SPI_LIBDIR}/spm"
 RDT="${SPI_LIBDIR}/rdt"
@@ -40,6 +40,11 @@ cleanup_temp_dirs() {
     done
 }
 trap cleanup_temp_dirs EXIT
+# При завершении по сигналу тоже убираем временные каталоги: EXIT-ловушка
+# срабатывает только если шелл реально выходит.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 info()    { printf '%b\n' "${BLUE}[SPI]${NC} $*"; }
 success() { printf '%b\n' "${GREEN}$*${NC}"; }
@@ -69,23 +74,80 @@ validate_name() {
 }
 
 as_user() {
-    if [ -n "$SPI_RUN_USER" ]; then
-        sudo -u "$SPI_RUN_USER" -H "$@"
-    else
+    if [ -z "$SPI_RUN_USER" ]; then
         "$@"
+        return
+    fi
+    # sudo -H выставляет HOME, но не XDG_RUNTIME_DIR/DISPLAY: без них
+    # rootless podman/distrobox не находит сокет, а GUI не открывает окно.
+    local runtime="" uid
+    local -a env_args=()
+    uid="$(id -u "$SPI_RUN_USER" 2>/dev/null || true)"
+    if [ -n "$uid" ] && [ -d "/run/user/$uid" ]; then
+        runtime="/run/user/$uid"
+        env_args+=("XDG_RUNTIME_DIR=$runtime")
+    fi
+    [ -n "${DISPLAY:-}" ] && env_args+=("DISPLAY=$DISPLAY")
+    [ -n "${WAYLAND_DISPLAY:-}" ] && env_args+=("WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
+    if [ "${#env_args[@]}" -gt 0 ]; then
+        sudo -u "$SPI_RUN_USER" -H env "${env_args[@]}" "$@"
+    else
+        sudo -u "$SPI_RUN_USER" -H "$@"
     fi
 }
 
 user_home() {
+    local home=""
     if [ -n "$SPI_RUN_USER" ]; then
-        getent passwd "$SPI_RUN_USER" | cut -d: -f6
+        home="$(getent passwd "$SPI_RUN_USER" 2>/dev/null | cut -d: -f6)"
     else
-        printf '%s\n' "${HOME:-/root}"
+        home="${HOME:-}"
     fi
+    # Пустой или корневой home опасен: "$home/.local/bin/$app" превратился бы
+    # в "/.local/bin/$app". Лучше не возвращать ничего, чем угадывать.
+    case "$home" in
+        /?*) printf '%s\n' "$home" ;;
+    esac
+}
+
+# apt-get и dpkg держат блокировку на время работы. Если рядом идёт
+# обновление, лучше подождать, чем показать пользователю «Could not get lock».
+wait_for_apt_lock() {
+    have fuser || return 0
+    local attempt busy
+    for attempt in $(seq 1 30); do
+        busy="$(fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock \
+            /var/cache/apt/archives/lock 2>/dev/null | tr -s '[:space:]' ' ' || true)"
+        if [ -z "${busy// /}" ]; then
+            return 0
+        fi
+        if [ "$attempt" -eq 1 ]; then
+            info "[..] Менеджер пакетов занят, ждём освобождения (до 150 с)…"
+        fi
+        sleep 5
+    done
+    warn "блокировка dpkg не снята; apt-get может завершиться с ошибкой"
 }
 
 apt_get() {
+    wait_for_apt_lock
     DEBIAN_FRONTEND=noninteractive apt-get "$@"
+}
+
+# Перед распаковкой и установкой проверяем, что диск не заполнен: иначе
+# пользователь увидит ошибку tar/apt уже после начала работы.
+require_free_space() {
+    local path="${1:-/}" need_mb="${2:-256}" free_kb
+    free_kb="$(df -Pk "$path" 2>/dev/null | awk 'NR==2 {print $4}')"
+    case "$free_kb" in
+        ''|*[!0-9]*)
+            warn "не удалось проверить свободное место в $path"
+            return 0
+            ;;
+    esac
+    if [ "$free_kb" -lt $((need_mb * 1024)) ]; then
+        die "недостаточно места в $path: нужно не меньше ${need_mb} МиБ"
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -129,7 +191,9 @@ ensure_alien() {
 container_exists() {
     local name="$1"
     have distrobox || return 1
-    as_user distrobox list 2>/dev/null | grep -Eq "\\|[[:space:]]*${name}[[:space:]]*\\|"
+    # Без -q: под set -o pipefail ранний выход grep даёт SIGPIPE писалке
+    # (distrobox list), и pipeline ложно считается неуспешным.
+    as_user distrobox list 2>/dev/null | grep -E "\\|[[:space:]]*${name}[[:space:]]*\\|" >/dev/null
 }
 
 ensure_container() {
@@ -160,14 +224,64 @@ ensure_container() {
     fi
 }
 
+# Файлы, которые пакет установил в контейнере. Нужны, чтобы экспортировать
+# настоящий ярлык или программу, а не угадывать имя по названию пакета.
+container_package_files() {
+    local container="$1" pkg="$2"
+
+    case "$container" in
+        spi-yum)
+            as_user distrobox enter "$container" -- rpm -ql "$pkg" 2>/dev/null
+            ;;
+        spi-arch)
+            as_user distrobox enter "$container" -- pacman -Qlq "$pkg" 2>/dev/null
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
 export_app() {
-    local container="$1" app="$2"
+    local container="$1" app="$2" entry name exported=1
 
     info "Экспортирую $app из $container..."
-    if as_user distrobox enter "$container" -- distrobox-export --app "$app" >/dev/null 2>&1; then
+    # distrobox-export --app принимает имя .desktop, а не имя пакета. Раньше
+    # сюда передавалось имя пакета, поэтому neovim/nvim и подобные пакеты
+    # устанавливались без ярлыка.
+    while IFS= read -r entry; do
+        case "$entry" in
+            /usr/share/applications/*.desktop|/usr/local/share/applications/*.desktop) ;;
+            *) continue ;;
+        esac
+        name="$(basename -- "$entry")"
+        if as_user distrobox enter "$container" -- distrobox-export --app "$name" >/dev/null 2>&1 \
+            || as_user distrobox enter "$container" -- distrobox-export --app "$entry" >/dev/null 2>&1; then
+            exported=0
+            break
+        fi
+    done <<<"$(container_package_files "$container" "$app" || true)"
+
+    if [ "$exported" -eq 0 ]; then
         return 0
     fi
-    if as_user distrobox enter "$container" -- distrobox-export --bin "$app" >/dev/null 2>&1; then
+
+    # Ярлыка в пакете нет — экспортируем саму программу, и только если она
+    # действительно установлена в контейнере.
+    while IFS= read -r entry; do
+        case "$entry" in
+            /usr/bin/*|/usr/local/bin/*) ;;
+            *) continue ;;
+        esac
+        name="$(basename -- "$entry")"
+        if as_user distrobox enter "$container" -- distrobox-export --bin "/usr/bin/$name" >/dev/null 2>&1 \
+            || as_user distrobox enter "$container" -- distrobox-export --bin "$name" >/dev/null 2>&1; then
+            return 0
+        fi
+    done <<<"$(container_package_files "$container" "$app" || true)"
+
+    # Последняя попытка: вдруг пакет называет ярлык так же, как сам пакет.
+    if as_user distrobox enter "$container" -- distrobox-export --app "$app" >/dev/null 2>&1; then
         return 0
     fi
     warn "не удалось автоматически экспортировать $app (пакет установлен, ярлык может отсутствовать)"
@@ -189,6 +303,7 @@ install_apt() {
 install_spi_package() {
     local target="$1"
     require_root
+    require_free_space /var 256
     info "[SPI] Установка $target..."
     python3 "$SPM" install "$target" || die "установка через SPI не удалась"
 }
@@ -198,6 +313,7 @@ install_alien() {
     require_root
     [ -f "$file" ] || die "файл не найден: $file"
     file="$(realpath -- "$file")" || die "не удалось определить путь к $file"
+    require_free_space "${TMPDIR:-/tmp}" 128
     ensure_alien
     info "[Alien] Установка $file..."
     work="$(mktemp -d)" || die "не удалось создать временный каталог"
@@ -279,6 +395,11 @@ parse_init_conf() {
         key="${key//[[:space:]]/}"
         value="${value#"${value%%[![:space:]]*}"}"
         value="${value%"${value##*[![:space:]]}"}"
+        # Inline-комментарий: BIN_PATH=bin/app   # пояснение
+        if [[ "$value" =~ [[:space:]]# ]]; then
+            value="${value%%[[:space:]]#*}"
+            value="${value%"${value##*[![:space:]]}"}"
+        fi
         case "$value" in
             \"*\") value="${value#\"}"; value="${value%\"}" ;;
             \'*\') value="${value#\'}"; value="${value%\'}" ;;
@@ -296,17 +417,58 @@ validate_relative_path() {
     local path="$1" what="$2"
     [ -n "$path" ] || die "в init.conf не задан $what"
     case "$path" in
-        /*|*..*|*$'\n'*) die "некорректный $what: '$path'" ;;
+        /*|*$'\n'*) die "некорректный $what: '$path'" ;;
     esac
+    # Запрещён именно компонент "..", а не подстрока: bin/foo..bar — обычное имя.
+    case "/$path/" in
+        */../*) die "некорректный $what: '$path'" ;;
+    esac
+}
+
+# Проверяет, что все символические ссылки внутри каталога указывают только
+# внутрь него же. Абсолютные ссылки запрещены. Проверка идёт относительно
+# каталога приложения ($base), а не всего каталога распаковки: после установки
+# в /opt/<app> относительная ссылка будет отсчитываться от нового места.
+validate_links_within() {
+    local root="$1" link link_target link_real
+    while IFS= read -r -d '' link; do
+        link_target="$(readlink -- "$link")" || die "не удалось прочитать ссылку $link"
+        case "$link_target" in
+            /*) die "архив содержит абсолютную символическую ссылку; установка отклонена" ;;
+        esac
+        link_real="$(realpath -m -- "$(dirname "$link")/$link_target" 2>/dev/null)" \
+            || die "не удалось проверить символическую ссылку в архиве"
+        case "$link_real" in
+            "$root"|"$root"/*) ;;
+            *) die "символическая ссылка выходит за пределы архива; установка отклонена" ;;
+        esac
+    done < <(find "$root" -type l -print0 2>/dev/null)
+}
+
+# Жёсткая ссылка внутри архива может указывать на файл вне каталога
+# приложения (например, /etc/shadow). tar обычно отклоняет такие архивы сам,
+# но проверяем и результат распаковки: у файла не должно быть ссылок наружу.
+validate_hardlinks_within() {
+    local root="$1" file inode links inside
+    while IFS= read -r -d '' file; do
+        inode="$(stat -c '%i' "$file" 2>/dev/null)" || continue
+        links="$(stat -c '%h' "$file" 2>/dev/null)" || continue
+        inside="$(find "$root" -xdev -inum "$inode" -print 2>/dev/null | wc -l)"
+        if [ "$inside" -lt "$links" ]; then
+            die "архив содержит жёсткую ссылку за пределы каталога; установка отклонена"
+        fi
+    done < <(find "$root" -type f -links +1 -print0 2>/dev/null)
 }
 
 install_archive() {
     local archive="$1"
     local temp_dir conf base app_dir staging
+    local desktop_target="" icon_target="" manifest source
     local -a found
 
     require_root
     [ -f "$archive" ] || die "файл не найден: $archive"
+    require_free_space / 256
 
     temp_dir="$(mktemp -d)" || die "не удалось создать временный каталог"
     TEMP_DIRS+=("$temp_dir")
@@ -315,25 +477,9 @@ install_archive() {
     tar --no-same-owner -xf "$archive" -C "$temp_dir" 2>/dev/null \
         || die "не удалось распаковать архив (поддерживаются tar/tar.gz/tar.xz/tar.bz2)"
 
-    if find "$temp_dir" \( -type b -o -type c -o -type p -o -type s \) -print -quit 2>/dev/null | grep -q .; then
+    if find "$temp_dir" \( -type b -o -type c -o -type p -o -type s \) -print -quit 2>/dev/null | grep . >/dev/null; then
         die "архив содержит device/fifo/socket-файлы; установка отклонена"
     fi
-
-    # Символические ссылки не должны выходить за пределы распакованного архива:
-    # иначе chmod/install от root могли бы затронуть произвольный файл системы.
-    while IFS= read -r -d '' link; do
-        local link_target link_real
-        link_target="$(readlink -- "$link")" || die "не удалось прочитать ссылку $link"
-        case "$link_target" in
-            /*) die "архив содержит абсолютную символическую ссылку; установка отклонена" ;;
-        esac
-        link_real="$(realpath -m -- "$(dirname "$link")/$link_target" 2>/dev/null)" \
-            || die "не удалось проверить символическую ссылку в архиве"
-        case "$link_real" in
-            "$temp_dir"/*) ;;
-            *) die "символическая ссылка выходит за пределы архива; установка отклонена" ;;
-        esac
-    done < <(find "$temp_dir" -type l -print0 2>/dev/null)
 
     if [ -f "$temp_dir/init.conf" ]; then
         conf="$temp_dir/init.conf"
@@ -341,7 +487,7 @@ install_archive() {
     else
         mapfile -t found < <(find "$temp_dir" -mindepth 2 -maxdepth 3 -name init.conf -type f 2>/dev/null)
         if [ "${#found[@]}" -ne 1 ]; then
-            die "в архиве должен быть ровно один init.conf (в корне или на один уровень глубже)"
+            die "в архиве должен быть ровно один init.conf (в корне, на уровень или два глубже)"
         fi
         conf="${found[0]}"
         base="$(dirname "$conf")"
@@ -359,14 +505,41 @@ install_archive() {
         validate_relative_path "$ICON_PATH" "ICON_PATH"
     fi
 
+    validate_links_within "$base"
+    validate_hardlinks_within "$base"
+
     [ -f "$base/$BIN_PATH" ] || die "BIN_PATH указывает на несуществующий файл: $BIN_PATH"
     if [ -n "$DESKTOP_FILE" ] && [ ! -f "$base/$DESKTOP_FILE" ]; then
         die "DESKTOP_FILE указывает на несуществующий файл: $DESKTOP_FILE"
+    fi
+    if [ -n "$DESKTOP_FILE" ] && [ -L "$base/$DESKTOP_FILE" ]; then
+        die "DESKTOP_FILE не должен быть символической ссылкой: $DESKTOP_FILE"
+    fi
+    if [ -n "$ICON_PATH" ] && [ -e "$base/$ICON_PATH" ] && [ -L "$base/$ICON_PATH" ]; then
+        die "ICON_PATH не должен быть символической ссылкой: $ICON_PATH"
     fi
 
     app_dir="/opt/$APP_NAME"
     if [ -e "$app_dir" ]; then
         warn "$app_dir уже существует и будет заменён"
+    fi
+
+    # Ярлык и иконка лежат вне каталога приложения, поэтому до установки
+    # проверяем, что они не принадлежат другому приложению: иначе одно
+    # приложение молча затирает ярлык другого.
+    if [ -n "$DESKTOP_FILE" ] && [ ! -L "$base/$DESKTOP_FILE" ]; then
+        desktop_target="/usr/share/applications/$(basename "$DESKTOP_FILE")"
+        source="$base/$DESKTOP_FILE"
+        if ! archive_owns_target "$desktop_target" "$source" "$app_dir"; then
+            die "ярлык $desktop_target уже принадлежит другому приложению; удалите его или переименуйте DESKTOP_FILE"
+        fi
+    fi
+    if [ -n "$ICON_PATH" ] && [ -f "$base/$ICON_PATH" ] && [ ! -L "$base/$ICON_PATH" ]; then
+        icon_target="/usr/share/pixmaps/$(basename "$ICON_PATH")"
+        source="$base/$ICON_PATH"
+        if ! archive_owns_target "$icon_target" "$source" "$app_dir"; then
+            die "иконка $icon_target уже принадлежит другому приложению; удалите её или переименуйте ICON_PATH"
+        fi
     fi
 
     info "[Archive] Установка $APP_NAME в $app_dir..."
@@ -375,7 +548,10 @@ install_archive() {
     TEMP_DIRS+=("$staging")
     mkdir -p "$staging" || die "не удалось создать $staging"
     cp -a "$base"/. "$staging"/ || die "не удалось скопировать файлы приложения"
-    find "$staging" -type f -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
+    # Повторная проверка уже на месте установки: ссылка, законная внутри
+    # распакованного дерева, после смены глубины может указывать наружу.
+    validate_links_within "$staging"
+    find "$staging" \( -type f -o -type d \) -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
     chmod +x "$staging/$BIN_PATH" || die "не удалось сделать $BIN_PATH исполняемым"
     rm -rf -- "$app_dir" || die "не удалось заменить $app_dir"
     mv -- "$staging" "$app_dir" || die "не удалось переместить приложение в $app_dir"
@@ -383,17 +559,39 @@ install_archive() {
     ln -sfn "$app_dir/$BIN_PATH" "/usr/local/bin/$APP_NAME" \
         || die "не удалось создать ссылку /usr/local/bin/$APP_NAME"
 
-    if [ -n "$DESKTOP_FILE" ]; then
-        install -Dm644 "$app_dir/$DESKTOP_FILE" "/usr/share/applications/$(basename "$DESKTOP_FILE")" \
+    if [ -n "$desktop_target" ]; then
+        install -Dm644 "$app_dir/$DESKTOP_FILE" "$desktop_target" \
             || die "не удалось установить .desktop файл"
         have update-desktop-database && update-desktop-database >/dev/null 2>&1 || true
     fi
 
-    if [ -n "$ICON_PATH" ] && [ -f "$app_dir/$ICON_PATH" ]; then
-        install -Dm644 "$app_dir/$ICON_PATH" "/usr/share/pixmaps/$(basename "$ICON_PATH")" 2>/dev/null || true
+    if [ -n "$icon_target" ]; then
+        install -Dm644 "$app_dir/$ICON_PATH" "$icon_target" 2>/dev/null || true
     fi
 
+    # Манифест: что именно мы создали вне /opt/<app>. По нему remove --archive
+    # убирает своё и не трогает чужие ярлыки с тем же именем файла.
+    manifest="$app_dir/.spi-installed"
+    {
+        printf '%s\n' "/usr/local/bin/$APP_NAME"
+        if [ -n "$desktop_target" ]; then printf '%s\n' "$desktop_target"; fi
+        if [ -n "$icon_target" ]; then printf '%s\n' "$icon_target"; fi
+    } > "$manifest" || warn "не удалось записать манифест $manifest"
+    chmod 644 "$manifest" 2>/dev/null || true
+
     success "[Archive] $APP_NAME успешно установлен."
+}
+
+# Внешний файл (ярлык, иконка) можно занять, если его нет, если он записан
+# в манифесте этого же приложения или совпадает с новым содержимым.
+archive_owns_target() {
+    local target="$1" source="$2" app_dir="$3" manifest="$3/.spi-installed"
+    [ -e "$target" ] || return 0
+    [ -L "$target" ] && return 1
+    if [ -f "$manifest" ] && grep -qxF -- "$target" "$manifest" 2>/dev/null; then
+        return 0
+    fi
+    cmp -s -- "$source" "$target"
 }
 
 install_package() {
@@ -416,23 +614,49 @@ install_package() {
 # Remove
 # ---------------------------------------------------------------------------
 
+# Файл создан distrobox-export (ярлык или обёртка), а не пользователем и не
+# другой программой с тем же именем. Нужен, чтобы remove --yum/--aur не удалял
+# чужие /usr/local/bin/<имя> и *.desktop.
+is_distrobox_export() {
+    local file="$1" target
+    [ -f "$file" ] || return 1
+    if [ -L "$file" ]; then
+        target="$(readlink -f -- "$file" 2>/dev/null)" || return 1
+        case "$target" in
+            */spi-yum/*|*/spi-arch/*|*/distrobox*) return 0 ;;
+        esac
+        return 1
+    fi
+    grep -Eq 'distrobox[[:space:]]+enter|/usr/bin/distrobox|distrobox-export' "$file" 2>/dev/null
+}
+
 remove_exported() {
-    local app="$1" home dir
+    local app="$1" home dir file
+    local -a binaries dirs
 
     validate_name "$app" "имя приложения"
     home="$(user_home)"
 
-    rm -f "$home/.local/bin/$app" "/usr/local/bin/$app" 2>/dev/null || true
+    binaries=("/usr/local/bin/$app")
+    [ -n "$home" ] && binaries=("$home/.local/bin/$app" "${binaries[@]}")
+    for file in "${binaries[@]}"; do
+        [ -e "$file" ] || continue
+        if is_distrobox_export "$file"; then
+            rm -f -- "$file" 2>/dev/null || true
+        fi
+    done
 
-    for dir in "$home/.local/share/applications" "/usr/local/share/applications" "/usr/share/applications"; do
+    dirs=("/usr/local/share/applications" "/usr/share/applications")
+    [ -n "$home" ] && dirs=("$home/.local/share/applications" "${dirs[@]}")
+    for dir in "${dirs[@]}"; do
         [ -d "$dir" ] || continue
         # Удаляем только ярлыки, которые действительно относятся к приложению:
-        # совпадение имени файла или Exec=.../app. Широкий шаблон *app* удалял
-        # бы чужие ярлыки (например, «git» -> «giggle.desktop»).
+        # совпадение имени файла или Exec=.../app, и только если это экспорт
+        # distrobox, а не чужой ярлык с таким же именем.
         while IFS= read -r -d '' file; do
             local base
             base="$(basename -- "$file")"
-            if [ "$base" = "$app.desktop" ] || [ "$base" = "${app}-exported.desktop" ] \
+            if { [ "$base" = "$app.desktop" ] || [ "$base" = "${app}-exported.desktop" ] \
                 || awk -v app="$app" '
                     /^Exec=/ {
                         line = $0
@@ -443,7 +667,7 @@ remove_exported() {
                         if (binary == app) found = 1
                     }
                     END { exit(found ? 0 : 1) }
-                ' "$file" 2>/dev/null; then
+                ' "$file" 2>/dev/null; } && is_distrobox_export "$file"; then
                 rm -f -- "$file"
             fi
         done < <(find "$dir" -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null)
@@ -454,7 +678,7 @@ remove_exported() {
 }
 
 remove_archive() {
-    local app="$1" app_dir desktop=""
+    local app="$1" app_dir desktop="" manifest file link
 
     validate_name "$app" "имя приложения"
     require_root
@@ -468,13 +692,38 @@ remove_archive() {
     fi
 
     info "[Archive] Удаление $app..."
-    rm -f "/usr/local/bin/$app"
-    rm -rf -- "$app_dir"
+    manifest="$app_dir/.spi-installed"
 
-    if [ -n "$desktop" ]; then
-        rm -f "/usr/share/applications/$(basename "$desktop")"
+    if [ -f "$manifest" ]; then
+        while IFS= read -r file; do
+            case "$file" in
+                /*) ;;
+                *) continue ;;
+            esac
+            case "$file" in
+                "$app_dir"|"$app_dir"/*) continue ;;
+            esac
+            rm -f -- "$file"
+        done < "$manifest"
+    else
+        # Установка до появления манифеста: убираем только то, что явно
+        # указывает на наше приложение.
+        if [ -L "/usr/local/bin/$app" ]; then
+            link="$(readlink -- "/usr/local/bin/$app" 2>/dev/null || true)"
+            case "$link" in
+                "$app_dir"/*) rm -f -- "/usr/local/bin/$app" ;;
+            esac
+        fi
+        for file in "/usr/share/applications/$(basename "${desktop:-$app.desktop}")" \
+                    "/usr/share/applications/$app.desktop"; do
+            [ -f "$file" ] || continue
+            if grep -qF -- "$app_dir/" "$file" 2>/dev/null; then
+                rm -f -- "$file"
+            fi
+        done
     fi
-    rm -f "/usr/share/applications/$app.desktop"
+
+    rm -rf -- "$app_dir"
 
     if have update-desktop-database; then
         update-desktop-database >/dev/null 2>&1 || true
@@ -482,19 +731,72 @@ remove_archive() {
     success "[Archive] $app удалён."
 }
 
+# Реестр, который ведёт spm: имя приложения SPI -> имя deb-пакета.
+spi_install_registry() {
+    printf '%s/installed.tsv' "${SPI_STATE_DIR:-/var/lib/spi}"
+}
+
+spi_repo_has_name() {
+    local name="$1" list
+    list="${SPI_REPO_DIR:-/etc/spi/repo}/packages.txt"
+    [ -f "$list" ] || return 1
+    awk -F'|' -v name="$name" '$1 == name { found = 1 } END { exit(found ? 0 : 1) }' \
+        "$list" 2>/dev/null
+}
+
+# Для remove --spi: имя из списка SPI не всегда совпадает с именем deb.
+# Если записи нет, но имя есть в списке SPI, удалять одноимённый APT-пакет
+# нельзя — это может быть чужой пакет (dropbox, p7zip, lutris).
+resolve_spi_deb_name() {
+    local name="$1" deb
+    deb="$(awk -F'\t' -v name="$name" '$1 == name { print $2; exit }' \
+        "$(spi_install_registry)" 2>/dev/null)"
+    if [ -n "$deb" ]; then
+        printf '%s\n' "$deb"
+        return 0
+    fi
+    if spi_repo_has_name "$name"; then
+        return 1
+    fi
+    printf '%s\n' "$name"
+}
+
 remove_package() {
-    local type="$1" target
+    local type="$1" target deb
     shift || true
     local -a targets=("$@")
 
     case "$type" in
-        --apt|--spi|--deb)
+        --apt)
             [ "${#targets[@]}" -gt 0 ] || usage_die "укажите имя пакета"
             for target in "${targets[@]}"; do
                 validate_name "$target" "имя пакета"
             done
             require_root
             info "[APT] Удаление: ${targets[*]}..."
+            apt_get remove -y -- "${targets[@]}" || die "APT не смог удалить ${targets[*]}"
+            ;;
+        --spi)
+            [ "${#targets[@]}" -gt 0 ] || usage_die "укажите имя пакета"
+            require_root
+            local -a deb_targets=()
+            for target in "${targets[@]}"; do
+                validate_name "$target" "имя пакета"
+                deb="$(resolve_spi_deb_name "$target")" \
+                    || die "не удалось определить deb-пакет для '$target': он есть в списке SPI, но запись об установке отсутствует; укажите точное имя через spi remove --apt"
+                deb_targets+=("$deb")
+            done
+            info "[SPI] Удаление: ${deb_targets[*]}..."
+            apt_get remove -y -- "${deb_targets[@]}" \
+                || die "APT не смог удалить ${deb_targets[*]}"
+            ;;
+        --deb)
+            [ "${#targets[@]}" -gt 0 ] || usage_die "укажите имя пакета"
+            for target in "${targets[@]}"; do
+                validate_name "$target" "имя пакета"
+            done
+            require_root
+            info "[DEB] Удаление: ${targets[*]}..."
             apt_get remove -y -- "${targets[@]}" || die "APT не смог удалить ${targets[*]}"
             ;;
         --yum|--dnf|--aur|--flatpak|--archive)
@@ -597,6 +899,9 @@ list_packages() {
 download_package() {
     local target="$1"
     [ -n "$target" ] || usage_die "укажите имя или номер пакета: spi download <пакет>"
+    case "$target" in
+        -*) die "некорректное имя пакета: '$target' (это опция, а не имя)" ;;
+    esac
     python3 "$SPM" download "$target"
 }
 
@@ -623,7 +928,9 @@ update_system() {
 
     if have flatpak; then
         info "[Обновление] Flatpak..."
-        flatpak update -y || warn "flatpak update завершился с ошибкой"
+        # Без явного режима root обновляет только системную установку, а
+        # пользовательские приложения остаются со старыми версиями.
+        flatpak update "$(flatpak_mode)" -y || warn "flatpak update завершился с ошибкой"
     fi
 
     if have distrobox; then
@@ -658,7 +965,9 @@ run_program() {
 
     for container in spi-yum spi-arch; do
         if container_exists "$container"; then
-            if as_user distrobox enter "$container" -- command -v "$program" >/dev/null 2>&1; then
+            # command — встроенная команда шелла, а distrobox исполняет argv
+            # напрямую, поэтому проверяем наличие через /bin/sh -c.
+            if as_user distrobox enter "$container" -- /bin/sh -c 'command -v "$1"' sh "$program" >/dev/null 2>&1; then
                 info "Запуск $program из $container..."
                 as_user distrobox enter "$container" -- "$program" "$@"
                 return
@@ -672,6 +981,154 @@ run_program() {
 # ---------------------------------------------------------------------------
 # Help
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Doctor
+# ---------------------------------------------------------------------------
+
+DOCTOR_WARN=0
+DOCTOR_FAIL=0
+
+doctor_line() {
+    local status="$1" name="$2" detail="${3:-}"
+    case "$status" in
+        ok)   printf '  %b[OK]%b   %-14s %s\n' "$GREEN" "$NC" "$name" "$detail" ;;
+        warn) printf '  %b[!]%b    %-14s %s\n' "$YELLOW" "$NC" "$name" "$detail" ;;
+        fail) printf '  %b[x]%b    %-14s %s\n' "$RED" "$NC" "$name" "$detail" ;;
+    esac
+    case "$status" in
+        warn) DOCTOR_WARN=$((DOCTOR_WARN + 1)) ;;
+        fail) DOCTOR_FAIL=$((DOCTOR_FAIL + 1)) ;;
+    esac
+}
+
+doctor() {
+    DOCTOR_WARN=0
+    DOCTOR_FAIL=0
+    local tool detail repo_dir repo_list repo_url host count registry free_kb free_h busy
+
+    printf '%b\n' "${BLUE}SPI doctor${NC} — $VERSION"
+    printf '%s\n' "Проверка окружения, сети, места на диске и источника пакетов."
+    printf '\n'
+
+    if [ "$(id -u)" -eq 0 ]; then
+        doctor_line ok "root" "команды установки доступны"
+    else
+        doctor_line warn "root" "не root: установка запросит sudo"
+    fi
+
+    if [ -r /etc/os-release ]; then
+        local os_name os_id os_like
+        os_name="$(awk -F= '/^PRETTY_NAME=/{sub(/^PRETTY_NAME=/, ""); gsub(/^"|"$/, ""); print; exit}' /etc/os-release)"
+        os_id="$(awk -F= '/^ID=/{sub(/^ID=/, ""); gsub(/^"|"$/, ""); print; exit}' /etc/os-release)"
+        os_like="$(awk -F= '/^ID_LIKE=/{sub(/^ID_LIKE=/, ""); gsub(/^"|"$/, ""); print; exit}' /etc/os-release)"
+        doctor_line ok "дистрибутив" "${os_name:-${os_id:-неизвестно}}"
+        case " $os_id $os_like " in
+            *debian*|*ubuntu*) ;;
+            *) doctor_line warn "apt" "нужен Debian-подобный дистрибутив" ;;
+        esac
+    else
+        doctor_line warn "дистрибутив" "/etc/os-release не найден"
+    fi
+
+    for tool in apt-get dpkg python3; do
+        if have "$tool"; then
+            doctor_line ok "$tool" "$(command -v "$tool")"
+        else
+            doctor_line fail "$tool" "не найден; установка deb невозможна"
+        fi
+    done
+
+    for tool in flatpak distrobox alien pkexec sudo; do
+        if have "$tool"; then
+            doctor_line ok "$tool" "$(command -v "$tool")"
+            continue
+        fi
+        case "$tool" in
+            flatpak)   detail="не установлен: Flatpak-приложения недоступны" ;;
+            distrobox) detail="не установлен: Fedora/Arch-контейнеры недоступны" ;;
+            alien)     detail="не установлен: .rpm не конвертируется" ;;
+            *)         detail="не найден: магазин запускайте от root" ;;
+        esac
+        doctor_line warn "$tool" "$detail"
+    done
+
+    if have fuser; then
+        busy="$(fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock \
+            /var/cache/apt/archives/lock 2>/dev/null | tr -s '[:space:]' ' ' || true)"
+        busy="${busy# }"
+        if [ -n "$busy" ]; then
+            doctor_line warn "dpkg" "менеджер пакетов занят (PID: $busy)"
+        else
+            doctor_line ok "dpkg" "блокировка свободна"
+        fi
+    fi
+
+    free_kb="$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')"
+    free_h="$(df -Ph / 2>/dev/null | awk 'NR==2 {print $4}')"
+    case "$free_kb" in
+        ''|*[!0-9]*)
+            doctor_line warn "место" "не удалось определить свободное место в /"
+            ;;
+        *)
+            if [ "$free_kb" -lt 102400 ]; then
+                doctor_line fail "место" "меньше 100 МиБ в / ($free_h)"
+            elif [ "$free_kb" -lt 1048576 ]; then
+                doctor_line warn "место" "меньше 1 ГиБ в / ($free_h)"
+            else
+                doctor_line ok "место" "$free_h свободно в /"
+            fi
+            ;;
+    esac
+
+    repo_dir="${SPI_REPO_DIR:-/etc/spi/repo}"
+    repo_list="$repo_dir/packages.txt"
+    if [ -f "$repo_list" ]; then
+        count="$(awk -F'|' 'NF >= 2 && $1 !~ /^#/ {n++} END {print n+0}' "$repo_list")"
+        doctor_line ok "репозиторий" "пакетов: $count ($repo_list)"
+    else
+        doctor_line warn "репозиторий" "нет $repo_list; выполните sudo spi repo-update"
+    fi
+
+    repo_url="${SPI_REPO_URL:-}"
+    if [ -z "$repo_url" ] && [ -f "$repo_dir/repo.url" ]; then
+        repo_url="$(awk 'NF && $1 !~ /^#/ {print; exit}' "$repo_dir/repo.url")"
+    fi
+    [ -n "$repo_url" ] || repo_url="https://github.com/Kolyadual/spi/releases/download/spi/packages.txt"
+    host="${repo_url#*://}"
+    host="${host%%/*}"
+    if [ -n "$host" ] && getent hosts "$host" >/dev/null 2>&1; then
+        doctor_line ok "сеть" "$host резолвится"
+    else
+        doctor_line fail "сеть" "$host не резолвится (проверьте DNS)"
+    fi
+
+    registry="${SPI_STATE_DIR:-/var/lib/spi}/installed.tsv"
+    if [ -f "$registry" ]; then
+        count="$(awk -F'\t' 'NF >= 2 {n++} END {print n+0}' "$registry")"
+        doctor_line ok "установки" "записей в реестре: $count"
+    else
+        doctor_line warn "установки" "реестр пока пуст"
+    fi
+
+    if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+        if python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' >/dev/null 2>&1; then
+            doctor_line ok "GUI" "GTK 3 доступен"
+        else
+            doctor_line warn "GUI" "GTK 3 не найден: spi store откроет терминал"
+        fi
+    else
+        doctor_line warn "GUI" "дисплей не найден: spi store откроет терминал"
+    fi
+
+    printf '\n'
+    if [ "$DOCTOR_FAIL" -eq 0 ]; then
+        success "[OK] Ошибок нет: предупреждений $DOCTOR_WARN."
+        return 0
+    fi
+    warn "Ошибок: $DOCTOR_FAIL, предупреждений: $DOCTOR_WARN."
+    return 1
+}
 
 show_help() {
     printf '%b\n' "${BLUE}SPI — System Package Installer ${VERSION}${NC}"
@@ -713,10 +1170,13 @@ show_help() {
     printf '%s\n' "  spi store json                      Вывести каталог в JSON"
     printf '%s\n' "  spi store search <запрос>           Поиск по каталогу"
     printf '%s\n' "  spi store update                    Обновить список пакетов репозитория"
+    printf '%s\n' "  spi store updates                   Показать доступные обновления"
+    printf '%s\n' "  sudo spi store upgrade              Обновить APT, Flatpak и контейнеры"
     printf '\n'
     printf '%b\n' "${YELLOW}Прочее:${NC}"
     printf '%s\n' "  spi run <программа> [аргументы]       Запустить программу (в т.ч. из контейнера)"
     printf '%s\n' "  sudo spi update                       Обновить APT, Flatpak и контейнеры"
+    printf '%s\n' "  spi doctor                            Проверить окружение, сеть, место и блокировки"
     printf '%s\n' "  spi version                           Показать версию"
     printf '%s\n' "  spi help                              Показать эту справку"
     printf '\n'
@@ -743,6 +1203,9 @@ main() {
     shift || true
 
     case "$command" in
+        doctor|check)
+            doctor
+            ;;
         install)
             local type="${1:-}" target="${2:-}"
             case "$type" in
@@ -750,6 +1213,9 @@ main() {
             esac
             [ "$#" -le 2 ] || usage_die "слишком много аргументов: spi install <тип> <цель>"
             [ -n "$target" ] || usage_die "использование: spi install <--apt|--spi|--deb|--yum|--aur|--flatpak|--archive|--driver|--alien> <цель>"
+            case "$target" in
+                -*) usage_die "некорректная цель: '$target' (это опция, а не имя пакета)" ;;
+            esac
             install_package "$type" "$target"
             ;;
         remove)
@@ -765,7 +1231,22 @@ main() {
             search_packages "${1:-}"
             ;;
         list)
-            list_packages "${1:-}"
+            case "${1:-}" in
+                --category)
+                    [ -n "${2:-}" ] || usage_die "использование: spi list --category <категория>"
+                    list_packages "$2"
+                    ;;
+                --category=*)
+                    [ -n "${1#--category=}" ] || usage_die "использование: spi list --category <категория>"
+                    list_packages "${1#--category=}"
+                    ;;
+                -*)
+                    usage_die "неизвестный параметр: '$1'"
+                    ;;
+                *)
+                    list_packages "${1:-}"
+                    ;;
+            esac
             ;;
         download)
             download_package "${1:-}"
@@ -774,11 +1255,11 @@ main() {
             python3 "$SPM" downloaded
             ;;
         cleanup)
-            if [ "${1:-}" = "--yes" ] || [ "${1:-}" = "-y" ]; then
-                python3 "$SPM" cleanup --yes
-            else
-                python3 "$SPM" cleanup
-            fi
+            case "${1:-}" in
+                '')         python3 "$SPM" cleanup ;;
+                --yes|-y)   [ "$#" -eq 1 ] || usage_die "лишние аргументы: spi cleanup [--yes]" ; python3 "$SPM" cleanup --yes ;;
+                *)          usage_die "неизвестный параметр: '$1' (spi cleanup [--yes])" ;;
+            esac
             ;;
         update)
             case "${1:-}" in
@@ -797,6 +1278,7 @@ main() {
                     update_repo "$2"
                     ;;
                 --url=*)
+                    [ -n "${1#--url=}" ] || usage_die "использование: spi repo-update --url <URL>"
                     update_repo "${1#--url=}"
                     ;;
                 '')
@@ -815,7 +1297,12 @@ main() {
             python3 "$STORE" "$@" || exit $?
             ;;
         run)
-            [ -n "${1:-}" ] || usage_die "использование: spi run <программа> [аргументы]"
+            case "${1:-}" in
+                ''|help|--help|-h)
+                    printf '%s\n' "использование: spi run <программа> [аргументы]"
+                    [ -z "${1:-}" ] && exit 2 || exit 0
+                    ;;
+            esac
             run_program "$@"
             ;;
         version|--version|-V)
