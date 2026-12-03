@@ -260,6 +260,55 @@ def check_gui_ops_queue() -> None:
         fail("событие ушло в чужую очередь")
 
 
+def check_catalog_dedup() -> None:
+    """Catalog.extend не добавляет приложение с тем же ключом повторно."""
+    from spi_store.model import App, Catalog
+
+    catalog = Catalog()
+    app = App(name="dup", source="spi", identifier="https://example.org/dup.deb")
+    catalog.extend([app, app])
+    if len(catalog) != 1:
+        fail("дубликат добавлен: %d записей" % len(catalog))
+    catalog.extend([app])
+    if len(catalog) != 1:
+        fail("повторный extend добавил дубликат: %d записей" % len(catalog))
+    catalog.extend([App(name="dup", source="apt", identifier="dup")])
+    if len(catalog) != 2:
+        fail("разные источники с одним именем склеены: %d записей" % len(catalog))
+
+
+def check_catalogue_load_once() -> None:
+    """load_slow не запускает загрузку APT/Flatpak второй раз."""
+    import types
+
+    import spi_store.cli as cli
+
+    calls = {"apt": 0, "flatpak": 0}
+    original_apt = cli.load_apt_packages
+    original_flatpak = cli.load_flatpak_apps
+
+    def fake_apt():
+        calls["apt"] += 1
+        return []
+
+    def fake_flatpak():
+        calls["flatpak"] += 1
+        return []
+
+    cli.load_apt_packages = fake_apt
+    cli.load_flatpak_apps = fake_flatpak
+    try:
+        loader = cli.CatalogueLoader(types.SimpleNamespace(no_apt=False, no_flatpak=False))
+        loader.load_slow()
+        loader.load_slow()
+        loader.load_all()
+    finally:
+        cli.load_apt_packages = original_apt
+        cli.load_flatpak_apps = original_flatpak
+    if calls != {"apt": 1, "flatpak": 1}:
+        fail("каталог загружен повторно: %r" % calls)
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -310,6 +359,8 @@ CHECKS = {
     "spi-installed-heuristics": check_spi_install_heuristics,
     "ops-env": check_gui_ops_env,
     "ops-queue": check_gui_ops_queue,
+    "catalog-dedup": check_catalog_dedup,
+    "catalogue-load-once": check_catalogue_load_once,
     "error-handling": check_error_handling,
 }
 

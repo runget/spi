@@ -202,7 +202,12 @@ class Catalog:
         return len(self.apps)
 
     def extend(self, apps: Iterable[App]) -> None:
-        self.apps.extend(apps)
+        seen = {app.key for app in self.apps}
+        for app in apps:
+            if app.key in seen:
+                continue
+            seen.add(app.key)
+            self.apps.append(app)
 
     def clear(self) -> None:
         self.apps = []

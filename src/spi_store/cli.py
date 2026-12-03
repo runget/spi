@@ -104,6 +104,9 @@ class CatalogueLoader:
         self._thread: Optional[threading.Thread] = None
         self._pending: List[App] = []
         self._lock = threading.Lock()
+        self._slow_lock = threading.Lock()
+        self._slow_started = False
+        self._slow_done = threading.Event()
 
     # -- загрузка ---------------------------------------------------------
 
@@ -114,27 +117,41 @@ class CatalogueLoader:
         self.mark_installed()
 
     def load_slow(self) -> None:
-        options = self.options
-        if options is not None and getattr(options, "no_apt", False):
-            apt_apps = []
-        else:
-            apt_apps = load_apt_packages()
-        with self._lock:
-            self._pending.extend(apt_apps)
-        if options is not None and getattr(options, "no_flatpak", False):
-            flatpak_apps = []
-        else:
-            flatpak_apps = load_flatpak_apps()
-        with self._lock:
-            self._pending.extend(flatpak_apps)
-        self.done = True
+        # Идемпотентно: и фоновый поток, и текстовый fallback могут позвать
+        # загрузку; второй вызов не должен тянуть каталог APT/Flatpak снова.
+        with self._slow_lock:
+            if self._slow_started:
+                return
+            self._slow_started = True
+        try:
+            options = self.options
+            if options is not None and getattr(options, "no_apt", False):
+                apt_apps = []
+            else:
+                apt_apps = load_apt_packages()
+            with self._lock:
+                self._pending.extend(apt_apps)
+            if options is not None and getattr(options, "no_flatpak", False):
+                flatpak_apps = []
+            else:
+                flatpak_apps = load_flatpak_apps()
+            with self._lock:
+                self._pending.extend(flatpak_apps)
+        finally:
+            self.done = True
+            self._slow_done.set()
 
     def start_background(self) -> None:
         self._thread = threading.Thread(target=self.load_slow, name="spi-store-catalogue", daemon=True)
         self._thread.start()
 
     def load_all(self) -> None:
-        self.load_slow()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            # Не запускаем вторую загрузку: дожидаемся той, что уже идёт.
+            self._slow_done.wait()
+        else:
+            self.load_slow()
         self.poll()
 
     # -- обновление состояния --------------------------------------------
