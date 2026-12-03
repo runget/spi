@@ -133,8 +133,8 @@ assert_eq "права /usr/share/spi/spm" "$(stat -c %a /usr/share/spi/spm)" "75
 dpkg-deb -e "$DEB" "$WORK/ctrl"
 assert_file "conffiles извлечён" "$WORK/ctrl/conffiles"
 assert_file "md5sums извлечён" "$WORK/ctrl/md5sums"
-gzip -t /usr/share/doc/spi/changelog.Debian.gz
-ok "changelog.Debian.gz корректен"
+gzip -t /usr/share/doc/spi/changelog.gz
+ok "changelog.gz корректен"
 gzip -t /usr/share/man/man1/spi.1.gz
 ok "man-страница корректна"
 gzip -t /usr/share/man/man1/rdt.1.gz
@@ -383,7 +383,7 @@ check_rc "модуль иконок импортируется" 0 python3 -c \
     "import sys; sys.path.insert(0, '/usr/share/spi'); import spi_store.gui.icons"
 check_rc "spi store --version" 0 spi store --version
 assert_contains "версия магазина" "${VERSION}"
-assert_contains "метка сборки магазина" "pre-release-v4"
+assert_contains "метка сборки магазина" "(v4)"
 check_rc "spi-store доступен в PATH" 0 spi-store --version
 assert_eq "spi-store — симлинк на /usr/share/spi/store" \
     "$(readlink -f /usr/bin/spi-store)" "/usr/share/spi/store"
@@ -923,8 +923,8 @@ check_rc "spi help упоминает магазин" 0 \
     grep -q 'spi store' src/spi
 check_rc "список пакетов не перезаписан обновлением" 0 sh -c \
     "! grep -q 'Обновлено автоматически SPM' packages.txt"
-check_rc "версия пакета — pre-release-v4" 0 \
-    grep -q '4.3.0~pre-release-v4-2' packaging/control
+check_rc "версия пакета — 4.3.0" 0 \
+    grep -q 'Version: 4.3.0$' packaging/control
 check_rc "в control есть GTK-зависимости" 0 \
     grep -q 'gir1.2-gtk-3.0' packaging/control
 check_rc "repo-update по умолчанию — upstream Kolyadual" 0 \
