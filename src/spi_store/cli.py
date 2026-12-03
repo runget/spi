@@ -260,6 +260,46 @@ def split_command(argv: List[str]) -> tuple:
     return "gui", False, argv
 
 
+def interactive() -> bool:
+    """Есть ли терминал, в котором можно показать полноэкранный режим."""
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, OSError):
+        return False
+
+
+def run_tui(loader, actions, args) -> int:
+    """Полноэкранный режим, с откатом на текстовое меню."""
+    from .ui_text import TextUI
+
+    try:
+        from .ui_curses import CursesUI
+    except ImportError:
+        CursesUI = None
+
+    if CursesUI is None or args.text or not interactive():
+        loader.load_all()
+        ui = TextUI(loader.catalog, actions, args, loader.index)
+        actions.host = ui
+        apply_options(ui, args)
+        return ui.run()
+
+    ui = CursesUI(loader.catalog, actions, args, loader.index)
+    actions.host = ui
+    ui.loader = loader
+    apply_options(ui, args)
+    loader.start_background()
+    code = ui.run()
+    if code == CursesUI.FALLBACK:
+        sys.stderr.write("[i] полноэкранный режим недоступен, используется текстовый режим\n")
+        loader.load_all()
+        ui = TextUI(loader.catalog, actions, args, loader.index)
+        actions.host = ui
+        apply_options(ui, args)
+        return ui.run()
+    return code
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     command, explicit, rest = split_command(raw)
@@ -304,39 +344,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         return print_catalog(loader.catalog, args)
 
     if command == "tui":
-        try:
-            from .ui_curses import CursesUI
-        except ImportError:
-            CursesUI = None
-
-        if CursesUI is None or args.text or not sys.stdout.isatty() or not sys.stdin.isatty():
-            from .ui_text import TextUI
-
-            loader.load_all()
-            ui = TextUI(loader.catalog, actions, args, loader.index)
-            actions.host = ui
-            apply_options(ui, args)
-            return ui.run()
-
-        ui = CursesUI(loader.catalog, actions, args, loader.index)
-        actions.host = ui
-        ui.loader = loader
-        apply_options(ui, args)
-        loader.start_background()
-        code = ui.run()
-        if code == CursesUI.FALLBACK:
-            sys.stderr.write("[i] полноэкранный режим недоступен, используется текстовый режим\n")
-            loader.load_all()
-            ui = TextUI(loader.catalog, actions, args, loader.index)
-            actions.host = ui
-            apply_options(ui, args)
-            return ui.run()
-        return code
+        return run_tui(loader, actions, args)
 
     # Графический режим
     try:
         from .gui.main import main as gui_main
-    except ImportError as exc:
+    except Exception as exc:  # noqa: BLE001 — сломанный GTK не должен мешать TUI
+        # GTK в Recommends: без него (или со сломанными typelib) магазин
+        # должен работать, а не падать с трассировкой.
+        if interactive():
+            sys.stderr.write("[i] Графический режим недоступен (%s), открываю терминальный.\n" % exc)
+            return run_tui(loader, actions, args)
         sys.stderr.write(
             "[!] Графический режим недоступен: %s\n"
             "    Установите python3-gi и gir1.2-gtk-3.0 либо используйте: spi store tui\n" % exc
@@ -344,6 +362,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        if interactive():
+            sys.stderr.write("[i] Дисплей не найден, открываю терминальный режим.\n")
+            return run_tui(loader, actions, args)
         sys.stderr.write(
             "[!] Графическому режиму нужен дисплей.\n"
             "    В терминале без графики используйте: spi store tui\n"

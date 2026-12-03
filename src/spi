@@ -188,14 +188,64 @@ ensure_container() {
     fi
 }
 
+# Файлы, которые пакет установил в контейнере. Нужны, чтобы экспортировать
+# настоящий ярлык или программу, а не угадывать имя по названию пакета.
+container_package_files() {
+    local container="$1" pkg="$2"
+
+    case "$container" in
+        spi-yum)
+            as_user distrobox enter "$container" -- rpm -ql "$pkg" 2>/dev/null
+            ;;
+        spi-arch)
+            as_user distrobox enter "$container" -- pacman -Qlq "$pkg" 2>/dev/null
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
 export_app() {
-    local container="$1" app="$2"
+    local container="$1" app="$2" entry name exported=1
 
     info "Экспортирую $app из $container..."
-    if as_user distrobox enter "$container" -- distrobox-export --app "$app" >/dev/null 2>&1; then
+    # distrobox-export --app принимает имя .desktop, а не имя пакета. Раньше
+    # сюда передавалось имя пакета, поэтому neovim/nvim и подобные пакеты
+    # устанавливались без ярлыка.
+    while IFS= read -r entry; do
+        case "$entry" in
+            /usr/share/applications/*.desktop|/usr/local/share/applications/*.desktop) ;;
+            *) continue ;;
+        esac
+        name="$(basename -- "$entry")"
+        if as_user distrobox enter "$container" -- distrobox-export --app "$name" >/dev/null 2>&1 \
+            || as_user distrobox enter "$container" -- distrobox-export --app "$entry" >/dev/null 2>&1; then
+            exported=0
+            break
+        fi
+    done <<<"$(container_package_files "$container" "$app" || true)"
+
+    if [ "$exported" -eq 0 ]; then
         return 0
     fi
-    if as_user distrobox enter "$container" -- distrobox-export --bin "$app" >/dev/null 2>&1; then
+
+    # Ярлыка в пакете нет — экспортируем саму программу, и только если она
+    # действительно установлена в контейнере.
+    while IFS= read -r entry; do
+        case "$entry" in
+            /usr/bin/*|/usr/local/bin/*) ;;
+            *) continue ;;
+        esac
+        name="$(basename -- "$entry")"
+        if as_user distrobox enter "$container" -- distrobox-export --bin "/usr/bin/$name" >/dev/null 2>&1 \
+            || as_user distrobox enter "$container" -- distrobox-export --bin "$name" >/dev/null 2>&1; then
+            return 0
+        fi
+    done <<<"$(container_package_files "$container" "$app" || true)"
+
+    # Последняя попытка: вдруг пакет называет ярлык так же, как сам пакет.
+    if as_user distrobox enter "$container" -- distrobox-export --app "$app" >/dev/null 2>&1; then
         return 0
     fi
     warn "не удалось автоматически экспортировать $app (пакет установлен, ярлык может отсутствовать)"
@@ -823,7 +873,9 @@ update_system() {
 
     if have flatpak; then
         info "[Обновление] Flatpak..."
-        flatpak update -y || warn "flatpak update завершился с ошибкой"
+        # Без явного режима root обновляет только системную установку, а
+        # пользовательские приложения остаются со старыми версиями.
+        flatpak update "$(flatpak_mode)" -y || warn "flatpak update завершился с ошибкой"
     fi
 
     if have distrobox; then

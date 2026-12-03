@@ -471,6 +471,64 @@ def check_search_blob_cache() -> None:
             fail("search_blob не содержит %r: %r" % (word, first))
 
 
+def check_gui_fallback() -> None:
+    """Без GTK или дисплея spi store уходит в терминальный режим, а не падает."""
+    import sys as _sys
+
+    from spi_store import cli
+
+    repo = tempfile.mkdtemp(prefix="spi-fallback-")
+    with open(os.path.join(repo, "packages.txt"), "w", encoding="utf-8") as handle:
+        handle.write("good|Test|Test package|http://example.org/good.deb|test\n")
+
+    keys = ("SPI_REPO_DIR", "SPI_STORE_STATE_DIR", "DISPLAY", "WAYLAND_DISPLAY")
+    saved_env = {key: os.environ.get(key) for key in keys}
+    saved_funcs = (cli.interactive, cli.run_tui)
+    missing = object()
+    saved_gui = _sys.modules.get("spi_store.gui.main", missing)
+    try:
+        os.environ["SPI_REPO_DIR"] = repo
+        os.environ["SPI_STORE_STATE_DIR"] = os.path.join(repo, "state")
+
+        calls = []
+
+        def fake_tui(loader, actions, args):
+            calls.append("tui")
+            return 7
+
+        cli.interactive = lambda: True
+        cli.run_tui = fake_tui
+
+        # 1. GTK нет: import gui.main падает, но магазин открывается в TUI.
+        _sys.modules["spi_store.gui.main"] = None
+        os.environ["DISPLAY"] = ":0"
+        os.environ.pop("WAYLAND_DISPLAY", None)
+        if cli.main([]) != 7 or not calls:
+            fail("без GTK spi store не перешёл в терминальный режим")
+
+        # 2. GTK есть, но дисплея нет — то же самое.
+        if saved_gui is missing:
+            _sys.modules.pop("spi_store.gui.main", None)
+        else:
+            _sys.modules["spi_store.gui.main"] = saved_gui
+        os.environ.pop("DISPLAY", None)
+        os.environ.pop("WAYLAND_DISPLAY", None)
+        before = len(calls)
+        if cli.main([]) != 7 or len(calls) == before:
+            fail("без дисплея spi store не перешёл в терминальный режим")
+    finally:
+        cli.interactive, cli.run_tui = saved_funcs
+        if saved_gui is missing:
+            _sys.modules.pop("spi_store.gui.main", None)
+        else:
+            _sys.modules["spi_store.gui.main"] = saved_gui
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -532,6 +590,7 @@ CHECKS = {
     "task-wait-timeout": check_task_wait_timeout,
     "registry-lookup": check_registry_lookup,
     "search-blob-cache": check_search_blob_cache,
+    "gui-fallback": check_gui_fallback,
     "error-handling": check_error_handling,
 }
 

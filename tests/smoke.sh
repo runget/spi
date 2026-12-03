@@ -641,6 +641,15 @@ case "\$1" in
         printf '1 | spi-yum | Up | fedora\n'
         printf '2 | spi-arch | Up | arch\n'
         ;;
+    enter)
+        # Как настоящий контейнер: показываем файлы пакета, чтобы проверить
+        # экспорт ярлыка/бинарника, а не угадывание по имени пакета.
+        case "\$*" in
+            *" rpm -ql testpkg")    printf '/usr/bin/testpkg\n/usr/share/applications/testpkg.desktop\n' ;;
+            *" rpm -ql onlybin")    printf '/usr/bin/onlybin\n' ;;
+            *" pacman -Qlq archnvim") printf '/usr/bin/nvim\n/usr/share/applications/nvim.desktop\n' ;;
+        esac
+        ;;
 esac
 exit 0
 EOF
@@ -667,9 +676,12 @@ chmod +x "$FAKE"/*
 
 check_rc "fake yum install" 0 env PATH="$FAKE:$PATH" spi install --yum testpkg
 assert_log_contains "dnf install вызван" "dnf install -y -- testpkg"
-assert_log_contains "экспорт app вызван" "distrobox-export --app testpkg"
-check_rc "fake aur install" 0 env PATH="$FAKE:$PATH" spi install --aur testpkg
-assert_log_contains "yay вызван" "yay -S --needed --noconfirm testpkg"
+assert_log_contains "экспорт ярлыка из пакета" "distrobox-export --app testpkg.desktop"
+check_rc "fake yum install без ярлыка" 0 env PATH="$FAKE:$PATH" spi install --yum onlybin
+assert_log_contains "экспорт программы из пакета" "distrobox-export --bin /usr/bin/onlybin"
+check_rc "fake aur install" 0 env PATH="$FAKE:$PATH" spi install --aur archnvim
+assert_log_contains "yay вызван" "yay -S --needed --noconfirm archnvim"
+assert_log_contains "экспорт ярлыка из Arch-пакета" "distrobox-export --app nvim.desktop"
 check_rc "fake yum remove" 0 env PATH="$FAKE:$PATH" spi remove --yum testpkg
 assert_log_contains "dnf remove вызван" "dnf remove -y -- testpkg"
 check_rc "fake aur remove" 0 env PATH="$FAKE:$PATH" spi remove --aur testpkg
@@ -740,7 +752,7 @@ assert_log_not_contains "apt-get при update --help не вызывался" "
 check_rc "fake update" 0 env PATH="$FAKE:$PATH" spi update
 assert_log_contains "apt-get update вызван" "apt-get update"
 assert_log_contains "apt-get upgrade вызван" "apt-get upgrade -y"
-assert_log_contains "flatpak update вызван" "flatpak update -y"
+assert_log_contains "flatpak update вызван" "flatpak update --system -y"
 assert_log_contains "dnf update вызван" "sudo dnf update -y"
 assert_log_contains "pacman -Syu вызван" "sudo pacman -Syu --noconfirm"
 
@@ -821,7 +833,7 @@ for regression in repo-url cleanup-no-shell archive-catalogue catalog-stats \
     spi-installed-heuristics ops-env ops-queue catalog-dedup \
     catalogue-load-once icons-shutdown tui-unicode-key gui-update-queue \
     gui-operation-app flatpak-category cache-safety task-wait-timeout \
-    registry-lookup search-blob-cache error-handling; do
+    registry-lookup search-blob-cache gui-fallback error-handling; do
     check_rc "regression: $regression" 0 python3 tests/regressions.py "$regression"
 done
 
