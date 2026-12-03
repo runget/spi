@@ -411,6 +411,9 @@ assert_contains "текстовый режим показывает катало
 check_rc "текстовый режим: загруженные файлы" 0 bash -c \
     "printf '7\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
 assert_contains "список загрузок пуст" "Загруженных пакетов нет"
+check_rc "текстовый режим: установка из файла" 0 bash -c \
+    "printf '8\n/nonexistent/file.deb\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим: файл не найден" "Файл не найден"
 check_rc "spi store tui --text форсирует текст" 0 bash -c \
     "printf '0\n' | env $STORE_ENV spi store tui --text --source spi --no-apt --no-flatpak"
 assert_contains "tui --text показывает меню" "Главное меню"

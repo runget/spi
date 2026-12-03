@@ -322,7 +322,7 @@ class SimplePackageManager:
             print(f"     Категория:   {package.get('category', 'other')}")
             print(f"     URL:         {package['url']}")
             print("-" * 92)
-        print(f"Установка по номеру: sudo spi install --spi <номер>")
+        print("Установка по номеру: sudo spi install --spi <номер>")
         return 0
 
     def resolve_package(self, target, packages):

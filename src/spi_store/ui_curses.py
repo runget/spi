@@ -57,6 +57,7 @@ HELP_LINES = [
     ("r", "удалить выбранный пакет"),
     ("d", "скачать .deb без установки"),
     ("/", "поиск по каталогу"),
+    ("I", "установить локальный .deb/.rpm/архив"),
     ("s", "изменить сортировку"),
     ("f", "показывать только установленные"),
     ("u", "обновить список пакетов репозитория"),
@@ -153,6 +154,8 @@ class CursesUI:
         self.dialog_result: Optional[Dict[str, object]] = None
         self.search_input = ""
         self.search_cursor = 0
+        #: "filter" — поиск по каталогу, "file" — путь к локальному пакету.
+        self.search_mode = "filter"
         self.spinner_index = 0
         self.last_spin = 0.0
         self.width = 80
@@ -375,7 +378,7 @@ class CursesUI:
         self.addstr_safe(0, 0, title, self.attr(C_HEADER, curses.A_BOLD))
 
     def draw_search(self) -> None:
-        label = " Поиск: "
+        label = " Файл: " if self.search_mode == "file" else " Поиск: "
         focus = "категории" if self.focus == "sidebar" else "пакеты"
         marker = "[фокус: %s]" % focus
         if len(marker) < self.width:
@@ -398,6 +401,8 @@ class CursesUI:
         if self.query:
             self.addstr_safe(1, len(label), self.query, self.attr(C_ACCENT))
             self.addstr_safe(1, len(label) + len(self.query), "  (поиск активен)", self.attr(C_DIM))
+        elif self.search_mode == "file":
+            self.addstr_safe(1, len(label), "путь к .deb/.rpm/архиву и Enter", self.attr(C_DIM))
         else:
             self.addstr_safe(1, len(label), "введите запрос и нажмите /", self.attr(C_DIM))
 
@@ -729,7 +734,6 @@ class CursesUI:
         options = dialog["options"]
 
         if kind == "info":
-            max_body = max(4, self.height - 8)
             total = len(wrap_paragraphs(dialog["text"], min(self.width - 4, max(46, len(dialog["title"]) + 10)) - 6))
             if key in (curses.KEY_DOWN, ord("j")):
                 dialog["scroll"] = min(max(0, total - 1), dialog["scroll"] + 1)
@@ -775,11 +779,20 @@ class CursesUI:
     def handle_search_key(self, key: int) -> None:
         if key in (10, 13, curses.KEY_ENTER):
             value = self.search_input
+            mode = self.search_mode
             self.focus = "list"
+            self.search_mode = "filter"
+            self.search_input = ""
+            self.search_cursor = 0
+            if mode == "file":
+                if value.strip():
+                    self.install_file(value.strip())
+                return
             self.apply_search(value)
             return
         if key == 27:
             self.focus = "list"
+            self.search_mode = "filter"
             self.search_input = self.query
             self.search_cursor = len(self.search_input)
             return
@@ -867,8 +880,15 @@ class CursesUI:
             return
         if key == ord("/"):
             self.focus = "search"
+            self.search_mode = "filter"
             self.search_input = self.query
             self.search_cursor = len(self.search_input)
+            return
+        if key == ord("I"):
+            self.focus = "search"
+            self.search_mode = "file"
+            self.search_input = ""
+            self.search_cursor = 0
             return
         if key == ord("s"):
             self.open_dialog("choose", "Сортировка", SORT_LABELS, tag="sort")
@@ -1057,6 +1077,12 @@ class CursesUI:
             return
         if self.start_task(self.actions.remove(app, packages), "Удаление %s" % app.name):
             self.task_app = app
+
+    def install_file(self, path: str) -> None:
+        """Установка локального .deb/.rpm/архива без выхода из TUI."""
+        task = self.actions.install_local(path)
+        if self.start_task(task, task.title):
+            self.task_app = None
 
     def start_download(self) -> None:
         app = self.current_app()

@@ -308,11 +308,37 @@ class StoreActions:
             "DEBIAN_FRONTEND=noninteractive apt-get update; "
             "DEBIAN_FRONTEND=noninteractive apt-get upgrade -y; "
             "if command -v flatpak >/dev/null 2>&1; then "
-            "flatpak update -y || true; "
-            "fi"
+            "flatpak update %s -y || true; "
+            "fi" % self.flatpak_scope()
         )
         task = self._shell_task("Обновление системы", ["sh", "-c", script])
         return task
+
+    def install_local(self, path: str) -> Task:
+        """Установка локального .deb/.rpm/архива — общая для TUI и Text."""
+        path = os.path.abspath(os.path.expanduser(path or ""))
+        if not os.path.isfile(path):
+            return self._failed_task("Файл не найден: %s" % path)
+        lower = path.lower()
+        if lower.endswith(".deb"):
+            flag = "--deb"
+        elif lower.endswith(".rpm"):
+            flag = "--alien"
+        elif lower.endswith((".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2")):
+            flag = "--archive"
+        else:
+            return self._failed_task(
+                "Поддерживаются .deb, .rpm и tar-архивы с init.conf: %s" % os.path.basename(path)
+            )
+        if not self.prepare_root():
+            return self._failed_task("Установка отменена")
+        environment = dict(os.environ)
+        environment["DEBIAN_FRONTEND"] = "noninteractive"
+        return self._task(
+            "Установка %s" % os.path.basename(path),
+            self._wrap([shutil.which("spi") or "/usr/bin/spi", flag, path], environment),
+            env=environment,
+        )
 
     def install_driver(self, kind: str) -> Task:
         if not self.prepare_root():

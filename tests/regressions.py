@@ -529,6 +529,24 @@ def check_gui_fallback() -> None:
                 os.environ[key] = value
 
 
+def check_install_local() -> None:
+    """Установка локального файла проверяет путь и тип до запуска команды."""
+    from spi_store.actions import StoreActions
+
+    actions = StoreActions(host=None)
+    task = actions.install_local("/nonexistent/spi-test.deb")
+    if task.wait(1) != 1 or "не найден" not in "\n".join(task.output):
+        fail("install_local не сообщил об отсутствующем файле")
+
+    work = tempfile.mkdtemp(prefix="spi-local-")
+    bad = os.path.join(work, "notes.txt")
+    with open(bad, "w", encoding="utf-8") as handle:
+        handle.write("x")
+    task = actions.install_local(bad)
+    if task.wait(1) != 1 or "Поддерживаются" not in "\n".join(task.output):
+        fail("install_local принял неподдерживаемый файл")
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -591,6 +609,7 @@ CHECKS = {
     "registry-lookup": check_registry_lookup,
     "search-blob-cache": check_search_blob_cache,
     "gui-fallback": check_gui_fallback,
+    "install-local": check_install_local,
     "error-handling": check_error_handling,
 }
 

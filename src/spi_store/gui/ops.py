@@ -12,7 +12,7 @@ import queue
 import signal
 import subprocess
 import threading
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from gi.repository import GLib
 

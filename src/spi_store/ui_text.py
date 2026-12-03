@@ -133,7 +133,8 @@ class TextUI:
         self.line("  5) Очистить кэш загрузок")
         self.line("  6) Обновить систему (APT и Flatpak)")
         self.line("  7) Загруженные файлы")
-        self.line("  8) Справка")
+        self.line("  8) Установить из файла")
+        self.line("  9) Справка")
         self.line("  0) Выход")
         choice = self.ask_int("Выберите пункт: ", 0)
         if choice is None:
@@ -156,9 +157,21 @@ class TextUI:
         elif choice == 7:
             self.show_downloads()
         elif choice == 8:
+            self.install_file()
+        elif choice == 9:
             self.show_help()
         elif choice == 0:
             self.running = False
+
+    def install_file(self) -> None:
+        """Установка локального .deb, .rpm или архива с init.conf."""
+        answer = self.ask("Путь к файлу (.deb, .rpm или tar-архив): ")
+        if answer is None or not answer.strip():
+            return
+        task = self.actions.install_local(answer.strip())
+        self.run_task(task, task.title)
+        if task.returncode == 0:
+            self.refresh_installed()
 
     def show_downloads(self) -> None:
         """Показывает содержимое кэша загрузок."""

@@ -1,5 +1,34 @@
 spi (4.3.0~pre-release-v4-1) unstable; urgency=medium
 
+  * Post-audit hardening and release polish.
+  * Security: archive symlinks are resolved relative to the application
+    directory (and re-checked on the final path), so a crafted archive can
+    no longer expose /etc/shadow through /usr/share/applications.
+  * Security: remove --spi no longer removes an unrelated APT package with
+    the same name; spm records the exact deb name in
+    /var/lib/spi/installed.tsv, and remove --yum/--aur only deletes its own
+    distrobox wrappers and shortcuts.
+  * Archives: own-files manifest, foreign .desktop/icon files are not
+    overwritten or deleted, ".." is rejected only as a path component.
+  * Stability: the store no longer loads the catalogue twice, the GUI keeps
+    the window responsive while the index refreshes, operations stop on the
+    first error, downloads are capped at 2 GiB and use a per-process .part
+    file, and Task.wait(timeout) really honours the timeout.
+  * Usability: the store sees packages installed from the terminal, search
+    caches its index string, the text mode lists downloaded files, and the
+    container export finds the real .desktop/binary installed by the
+    package (neovim/nvim now get a shortcut).
+  * Packaging: GTK moved to Recommends, postrm cleans /etc/spi and
+    /var/cache/spi on purge, desktop caches are refreshed, build.sh checks
+    the four VERSION copies and updates SHA256SUMS, and lintian is clean.
+  * spi store falls back to the terminal interface when GTK or a display is
+    unavailable; CI builds the package and runs the full smoke suite.
+  * Test suite extended to 337 checks.
+
+ -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Thu, 03 Dec 2026 18:00:00 +0300
+
+spi (4.3.0~pre-release-v4-1) unstable; urgency=medium
+
   * The graphical mode now covers every SPI operation: installing from another
     distribution (Fedora or Arch), creating a container, installing local
     .deb/.rpm/tar files, removing archive applications, running a program with
