@@ -164,31 +164,19 @@ class InstalledIndex:
         if app.source == SOURCE_SPI:
             if self.candidates_for(app):
                 return True
-            return self.binary_present(app)
+            return bool(self.heuristic_candidates(app)) or self.binary_present(app)
         return False
 
-    def candidates_for(self, app: App) -> List[str]:
-        """Список установленных deb-пакетов, соответствующих приложению."""
-        if app.source == SOURCE_APT:
-            return [app.identifier] if self.dpkg.get(app.identifier) == "ii" else []
-        if app.source == SOURCE_FLATPAK:
-            return [app.identifier] if app.identifier in self.flatpak else []
-        if app.source == SOURCE_DRIVERS:
-            return [name for name in app.packages if self.dpkg.get(name) == "ii"]
+    def heuristic_candidates(self, app: App) -> List[str]:
+        """Пакеты, похожие на приложение по имени.
 
-        resolved = self.resolved.get(app.key)
-        if resolved and self.dpkg.get(resolved) == "ii":
-            return [resolved]
-
+        Используются только для индикатора «установлено». Удалять по ним
+        нельзя: при установленном chrome-gnome-shell приложение SPI chrome
+        выглядело установленным, и кнопка «Удалить» сносила чужой пакет.
+        """
         installed = [name for name, status in self.dpkg.items() if status == "ii"]
         if not installed:
             return []
-
-        known = KNOWN_PACKAGES.get(app.name.lower())
-        if known:
-            matched = [name for name in known if self.dpkg.get(name) == "ii"]
-            if matched:
-                return matched
 
         wanted = norm_key(app.name)
         if not wanted:
@@ -202,6 +190,31 @@ class InstalledIndex:
         matched = [name for name in installed if contains_words(words_of(name), needle)]
         if matched:
             return sorted(matched, key=len)[:3]
+
+        return []
+
+    def candidates_for(self, app: App) -> List[str]:
+        """Список установленных deb-пакетов, соответствующих приложению.
+
+        Для SPI — только точные данные: resolved.json (записан при установке)
+        или KNOWN_PACKAGES. Эвристика по словам здесь не применяется.
+        """
+        if app.source == SOURCE_APT:
+            return [app.identifier] if self.dpkg.get(app.identifier) == "ii" else []
+        if app.source == SOURCE_FLATPAK:
+            return [app.identifier] if app.identifier in self.flatpak else []
+        if app.source == SOURCE_DRIVERS:
+            return [name for name in app.packages if self.dpkg.get(name) == "ii"]
+
+        resolved = self.resolved.get(app.key)
+        if resolved and self.dpkg.get(resolved) == "ii":
+            return [resolved]
+
+        known = KNOWN_PACKAGES.get(app.name.lower())
+        if known:
+            matched = [name for name in known if self.dpkg.get(name) == "ii"]
+            if matched:
+                return matched
 
         return []
 

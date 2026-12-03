@@ -203,6 +203,28 @@ def check_flatpak_scope() -> None:
         fail("flatpak_scope вернул %r вместо %r" % (StoreActions.flatpak_scope(), expected))
 
 
+def check_spi_install_heuristics() -> None:
+    """Эвристика не даёт удалять чужой пакет по похожему имени."""
+    from spi_store.installed import InstalledIndex
+    from spi_store.model import SOURCE_SPI, App
+
+    index = InstalledIndex()
+    app = App(name="chrome", source=SOURCE_SPI, identifier="https://example.org/chrome.deb")
+
+    index.dpkg = {"chrome-gnome-shell": "ii"}
+    index.resolved = {}
+    candidates = index.candidates_for(app)
+    if candidates:
+        fail("candidates_for(chrome) вернул %r при установленном chrome-gnome-shell" % candidates)
+    if not index.is_installed(app):
+        fail("эвристика не отметила chrome установленным для индикатора")
+
+    index.dpkg = {"google-chrome-stable": "ii"}
+    candidates = index.candidates_for(app)
+    if candidates != ["google-chrome-stable"]:
+        fail("resolved/KNOWN не сработал: %r" % candidates)
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -250,6 +272,7 @@ CHECKS = {
     "flatpak-updates": check_flatpak_updates_columns,
     "downloaded-path": check_downloaded_path_parser,
     "flatpak-scope": check_flatpak_scope,
+    "spi-installed-heuristics": check_spi_install_heuristics,
     "error-handling": check_error_handling,
 }
 
