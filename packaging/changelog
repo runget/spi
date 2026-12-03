@@ -2,8 +2,9 @@ spi (4.3.0~pre-release-v4-2) unstable; urgency=medium
 
   * Post-audit hardening and release polish. Build v4-2.
   * Security: archive symlinks are resolved relative to the application
-    directory (and re-checked on the final path), so a crafted archive can
-    no longer expose /etc/shadow through /usr/share/applications.
+    directory (and re-checked on the final path), and hard links pointing
+    outside it are rejected, so a crafted archive can no longer expose
+    /etc/shadow through /usr/share/applications.
   * Security: remove --spi no longer removes an unrelated APT package with
     the same name; spm records the exact deb name in
     /var/lib/spi/installed.tsv, and remove --yum/--aur only deletes its own
@@ -18,12 +19,18 @@ spi (4.3.0~pre-release-v4-2) unstable; urgency=medium
     caches its index string, the text mode lists downloaded files, and the
     container export finds the real .desktop/binary installed by the
     package (neovim/nvim now get a shortcut).
+  * TUI parity: updates, Fedora/Arch installs and the package-list URL are
+    available in curses and in the text menu; "spi store updates" and
+    "spi store upgrade" work without the window.
+  * Diagnostics: "spi doctor" checks root, distribution, backends, DNS,
+    disk space, the dpkg lock and GTK availability. Downloads and archive
+    installs check free space, and the CLI waits for a busy apt/dpkg lock.
   * Packaging: GTK moved to Recommends, postrm cleans /etc/spi and
     /var/cache/spi on purge, desktop caches are refreshed, build.sh checks
     the four VERSION copies and updates SHA256SUMS, and lintian is clean.
   * spi store falls back to the terminal interface when GTK or a display is
     unavailable; CI builds the package and runs the full smoke suite.
-  * Test suite extended to 339 checks.
+  * Test suite extended to 353 checks.
 
  -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Thu, 03 Dec 2026 18:00:00 +0300
 
