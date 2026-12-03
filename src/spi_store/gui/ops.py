@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import queue
-import shutil
+import signal
 import subprocess
 import threading
 from typing import Callable, Dict, List, Optional, Sequence
@@ -70,17 +70,26 @@ class OperationRunner:
                     "`sudo -v` в терминале, затем повторите действие.")
         return "Для этой операции нужны права root. Запустите программу от root."
 
+    @staticmethod
+    def _with_env(argv: Sequence[str]) -> List[str]:
+        """Команда с неинтерактивным фронтендом debconf.
+
+        sudo по умолчанию сбрасывает окружение, pkexec — целиком, поэтому
+        переменную нужно передать внутри команды, а не в env процесса.
+        """
+        return ["env", "DEBIAN_FRONTEND=noninteractive"] + list(argv)
+
     def wrap(self, argv: Sequence[str], privileged: bool) -> Optional[List[str]]:
         """Оборачивает команду в механизм повышения прав."""
         argv = list(argv)
         if not privileged:
             return argv
         if os.geteuid() == 0:
-            return argv
+            return self._with_env(argv)
         if has_command("pkexec"):
-            return ["pkexec"] + argv
+            return ["pkexec"] + self._with_env(argv)
         if has_command("sudo"):
-            return ["sudo", "-n"] + argv
+            return ["sudo", "-n"] + self._with_env(argv)
         return None
 
     # -- запуск -----------------------------------------------------------
@@ -107,14 +116,24 @@ class OperationRunner:
 
         operation = Operation(title, command, privileged)
         self.current = operation
-        self._queue = queue.Queue()
+        event_queue: "queue.Queue[Tuple[str, object]]" = queue.Queue()
+        self._queue = event_queue
         self._thread = threading.Thread(
-            target=self._run, args=(operation, command, env), name="spi-store-op", daemon=True
+            target=self._run,
+            args=(operation, command, env, event_queue),
+            name="spi-store-op",
+            daemon=True,
         )
         self._thread.start()
         return operation
 
-    def _run(self, operation: Operation, command: List[str], env: Optional[Dict[str, str]]) -> None:
+    def _run(
+        self,
+        operation: Operation,
+        command: List[str],
+        env: Optional[Dict[str, str]],
+        event_queue: "queue.Queue[Tuple[str, object]]",
+    ) -> None:
         environment = dict(os.environ)
         if env:
             environment.update(env)
@@ -126,23 +145,24 @@ class OperationRunner:
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
                 env=environment,
+                start_new_session=True,
             )
         except OSError as exc:
             operation.error = str(exc)
             operation.returncode = 127
             operation.finished = True
-            self._queue.put(("done", operation))
+            event_queue.put(("done", operation))
             return
         try:
-            self._pump(operation)
+            self._pump(operation, event_queue)
             operation.returncode = self._process.wait()
         except Exception as exc:  # pragma: no cover - защитный код
             operation.error = str(exc)
             operation.returncode = 1
         operation.finished = True
-        self._queue.put(("done", operation))
+        event_queue.put(("done", operation))
 
-    def _pump(self, operation: Operation) -> None:
+    def _pump(self, operation: Operation, event_queue: "queue.Queue[Tuple[str, object]]") -> None:
         stream = self._process.stdout
         if stream is None:
             return
@@ -170,11 +190,11 @@ class OperationRunner:
                 buffer = buffer[position + len(separator):]
                 if line:
                     operation.lines.append(line)
-                    self._queue.put(("line", line))
+                    event_queue.put(("line", line))
         if buffer.strip():
             line = buffer.strip()
             operation.lines.append(line)
-            self._queue.put(("line", line))
+            event_queue.put(("line", line))
 
     # -- опрос ------------------------------------------------------------
 
@@ -193,15 +213,33 @@ class OperationRunner:
                 if self.on_done:
                     self.on_done(operation)
 
+    @staticmethod
+    def _signal_group(process: subprocess.Popen, sig: int) -> None:
+        """Сигнал всей группе: sudo/pkexec оставляют дочерние процессы."""
+        try:
+            os.killpg(os.getpgid(process.pid), sig)
+        except (OSError, ProcessLookupError):
+            try:
+                process.send_signal(sig)
+            except OSError:
+                pass
+
+    def _kill_after(self, process: subprocess.Popen, timeout: float = 3.0) -> None:
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self._signal_group(process, signal.SIGKILL)
+
     def cancel(self) -> None:
-        """Пытается остановить текущую операцию."""
+        """Останавливает текущую операцию: SIGTERM, затем SIGKILL группе."""
         operation = self.current
         if operation is None or operation.finished:
             return
         operation.cancelled = True
         process = self._process
-        if process is not None:
-            try:
-                process.terminate()
-            except OSError:
-                pass
+        if process is None:
+            return
+        self._signal_group(process, signal.SIGTERM)
+        threading.Thread(
+            target=self._kill_after, args=(process,), name="spi-store-kill", daemon=True
+        ).start()

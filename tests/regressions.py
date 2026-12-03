@@ -225,6 +225,41 @@ def check_spi_install_heuristics() -> None:
         fail("resolved/KNOWN не сработал: %r" % candidates)
 
 
+def check_gui_ops_env() -> None:
+    """DEBIAN_FRONTEND передаётся внутри команды, а не в env процесса."""
+    from spi_store.gui.ops import OperationRunner
+
+    runner = OperationRunner()
+    command = runner.wrap(["spi", "install", "--apt", "x"], True)
+    if not command or "DEBIAN_FRONTEND=noninteractive" not in command:
+        fail("wrap не передаёт DEBIAN_FRONTEND: %r" % command)
+    if command.index("DEBIAN_FRONTEND=noninteractive") > command.index("spi"):
+        fail("переменная оказалась после команды: %r" % command)
+    if runner.wrap(["true"], False) != ["true"]:
+        fail("wrap изменил непривилегированную команду")
+
+
+def check_gui_ops_queue() -> None:
+    """События операции идут в её очередь, а не в очередь новой операции."""
+    import queue as queue_module
+
+    from spi_store.gui.ops import Operation, OperationRunner
+
+    runner = OperationRunner()
+    foreign = queue_module.Queue()
+    mine = queue_module.Queue()
+    runner._queue = foreign
+    operation = Operation("test", ["true"])
+    runner._run(operation, ["true"], None, mine)
+    kinds = []
+    while not mine.empty():
+        kinds.append(mine.get_nowait()[0])
+    if "done" not in kinds:
+        fail("операция не положила done в переданную очередь")
+    if not foreign.empty():
+        fail("событие ушло в чужую очередь")
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -273,6 +308,8 @@ CHECKS = {
     "downloaded-path": check_downloaded_path_parser,
     "flatpak-scope": check_flatpak_scope,
     "spi-installed-heuristics": check_spi_install_heuristics,
+    "ops-env": check_gui_ops_env,
+    "ops-queue": check_gui_ops_queue,
     "error-handling": check_error_handling,
 }
 
