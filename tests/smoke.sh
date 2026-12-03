@@ -306,6 +306,9 @@ check_rc "spi cleanup с лишним аргументом отклонён" 2 \
 assert_contains "cleanup: сообщение о параметре" "неизвестный параметр"
 check_rc "spi cleanup --yes с лишним аргументом отклонён" 2 \
     env SPI_DOWNLOAD_DIR="$DL" spi cleanup --yes extra
+check_rc "cleanup не чистит системный каталог" 1 \
+    env SPI_DOWNLOAD_DIR=/etc spi cleanup --yes
+assert_contains "cleanup: небезопасный каталог" "Небезопасный каталог кэша"
 
 echo "== SPI Store =="
 STORE_STATE="$WORK/store-state"
@@ -808,7 +811,8 @@ for regression in repo-url cleanup-no-shell archive-catalogue catalog-stats \
     flatpak-parsing flatpak-updates downloaded-path flatpak-scope \
     spi-installed-heuristics ops-env ops-queue catalog-dedup \
     catalogue-load-once icons-shutdown tui-unicode-key gui-update-queue \
-    gui-operation-app flatpak-category error-handling; do
+    gui-operation-app flatpak-category cache-safety task-wait-timeout \
+    error-handling; do
     check_rc "regression: $regression" 0 python3 tests/regressions.py "$regression"
 done
 

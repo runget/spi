@@ -35,6 +35,29 @@ VERSION = "4.3.0~pre-release-v4-1"
 DEFAULT_REPO_URL = "https://github.com/Kolyadual/spi/releases/download/spi/packages.txt"
 MAX_REPO_BYTES = 5 * 1024 * 1024
 MAX_DEB_BYTES = 2 * 1024 * 1024 * 1024
+
+#: Каталоги, где удаление *.deb по ошибке в SPI_DOWNLOAD_DIR недопустимо.
+_UNSAFE_CACHE_PREFIXES = (
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/opt",
+    "/proc", "/sbin", "/srv", "/sys", "/usr",
+)
+_UNSAFE_CACHE_DIRS = frozenset({
+    "/", "/tmp", "/var", "/var/cache", "/var/lib", "/var/log", "/var/tmp",
+    "/home", "/root", "/run",
+})
+
+
+def cache_dir_is_safe(directory):
+    """Не даёт очистить кэш в системном каталоге из-за опечатки."""
+    path = os.path.abspath(directory) if directory else ""
+    if not path or path in _UNSAFE_CACHE_DIRS:
+        return False
+    for prefix in _UNSAFE_CACHE_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return False
+    if path == os.path.expanduser("~"):
+        return False
+    return path.count(os.sep) >= 2
 DEB_MAGIC = b"!<arch>\n"
 
 
@@ -593,6 +616,12 @@ class SimplePackageManager:
         return 0
 
     def cleanup_downloads(self, assume_yes=False):
+        if not cache_dir_is_safe(str(self.download_dir)):
+            print(
+                "[!] Небезопасный каталог кэша: %s (проверьте SPI_DOWNLOAD_DIR)" % self.download_dir,
+                file=sys.stderr,
+            )
+            return 1
         files = list(self.download_dir.glob("*.deb")) + list(self.download_dir.glob("*.part"))
         if not files:
             print(f"Нет загруженных пакетов для удаления в {self.download_dir}")

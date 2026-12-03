@@ -402,6 +402,30 @@ def check_flatpak_category() -> None:
         fail("браузер попал не в раздел browser")
 
 
+def check_cache_safety() -> None:
+    """Очистка кэша не запускается в системном каталоге."""
+    from spi_store.util import cache_dir_is_safe
+
+    for bad in ("/", "/etc", "/usr", "/usr/share", "/var", "/tmp", "/root", ""):
+        if cache_dir_is_safe(bad):
+            fail("каталог %r признан безопасным для очистки" % bad)
+    for good in ("/var/cache/spi/downloads", "/tmp/spi-test/downloads", "/root/.cache/spi/downloads"):
+        if not cache_dir_is_safe(good):
+            fail("рабочий каталог %r отвергнут" % good)
+
+
+def check_task_wait_timeout() -> None:
+    """Task.wait(timeout) возвращает 124, а не ждёт команду до конца."""
+    from spi_store.actions import Task
+
+    task = Task("sleep", ["sleep", "1"]).start()
+    code = task.wait(0.2)
+    if code != 124:
+        fail("wait(0.2) вернул %r вместо 124" % code)
+    if task.wait(5) != 0:
+        fail("команда не завершилась после таймаута")
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -459,6 +483,8 @@ CHECKS = {
     "gui-update-queue": check_gui_update_queue,
     "gui-operation-app": check_gui_operation_app,
     "flatpak-category": check_flatpak_category,
+    "cache-safety": check_cache_safety,
+    "task-wait-timeout": check_task_wait_timeout,
     "error-handling": check_error_handling,
 }
 

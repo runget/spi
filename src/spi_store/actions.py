@@ -13,10 +13,11 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .model import App, SOURCE_APT, SOURCE_DRIVERS, SOURCE_FLATPAK, SOURCE_SPI
-from .util import has_command, run_capture
+from .util import cache_dir_is_safe, has_command, run_capture
 
 DEFAULT_DOWNLOAD_DIR = "/var/cache/spi/downloads"
 
@@ -85,14 +86,22 @@ class Task:
         return self.started and not self.finished
 
     def wait(self, timeout: Optional[float] = None) -> int:
+        """Ждёт завершения; по таймауту возвращает 124, а не висит вечно."""
+        deadline = None if timeout is None else time.monotonic() + timeout
         if self._thread is not None:
             self._thread.join(timeout)
+        timed_out = False
         while not self.finished:
             self.poll()
             if self._thread is None or not self._thread.is_alive():
                 break
+            if deadline is not None and time.monotonic() >= deadline:
+                timed_out = True
+                break
             threading.Event().wait(0.05)
         self.poll()
+        if timed_out and not self.finished:
+            return 124
         return self.returncode if self.returncode is not None else 1
 
     # -- исполнение -------------------------------------------------------
@@ -266,6 +275,8 @@ class StoreActions:
 
     def cleanup_cache(self) -> Task:
         directory = download_dir()
+        if not cache_dir_is_safe(directory):
+            return self._failed_task("Небезопасный каталог кэша: %s" % directory)
         if not self.prepare_root():
             return self._failed_task("Очистка отменена")
         return self._task(
