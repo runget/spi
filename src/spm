@@ -112,6 +112,9 @@ class SimplePackageManager:
         self.url_file = self.repo_dir / "repo.url"
         self.download_dir = Path(download_dir) if download_dir else _default_download_dir()
         self.session = self._make_session()
+        #: Каноническое имя пакета SPI из packages.txt (не номер и не URL):
+        #: именно его пишем в реестр установленных для remove --spi.
+        self.last_package_name = None
 
     @staticmethod
     def _make_session():
@@ -385,6 +388,7 @@ class SimplePackageManager:
         package = self.resolve_package(target, packages)
         if package is None:
             return None
+        self.last_package_name = package["name"]
 
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
@@ -535,7 +539,9 @@ class SimplePackageManager:
             filepath = self.download_package(target, force=force)
             if not filepath:
                 return 1
-            spi_name = str(target)
+            # Установка по номеру или URL тоже должна записываться под именем
+            # из packages.txt, иначе remove --spi <имя> её не найдёт.
+            spi_name = self.last_package_name or str(target)
 
         if not self._is_deb(filepath):
             print(f"[!] Файл {filepath} не является корректным deb-пакетом", file=sys.stderr)

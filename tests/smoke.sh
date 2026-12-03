@@ -694,6 +694,12 @@ check_rc "fake multi remove apt" 0 env PATH="$FAKE:$PATH" spi remove --apt pkg-o
 assert_log_contains "apt-get remove получил оба пакета" "apt-get remove -y -- pkg-one pkg-two"
 
 # K3: remove --spi резолвит имя приложения SPI в имя deb-пакета.
+check_rc "spm install по номеру" 0 \
+    env PATH="$FAKE:$PATH" SPI_STATE_DIR="$WORK/number-state" SPI_REPO_DIR="$REPO" \
+    python3 /usr/share/spi/spm install 1
+assert_eq "реестр по номеру -> имя из packages.txt" \
+    "$(awk -F'\t' '$1 == "good" { print $2 }' "$WORK/number-state/installed.tsv" 2>/dev/null)" \
+    "spi-test"
 assert_eq "реестр: good -> spi-test" \
     "$(awk -F'\t' '$1 == "good" { print $2 }' /var/lib/spi/installed.tsv 2>/dev/null)" "spi-test"
 : >"$FAKE_LOG"
@@ -812,7 +818,7 @@ for regression in repo-url cleanup-no-shell archive-catalogue catalog-stats \
     spi-installed-heuristics ops-env ops-queue catalog-dedup \
     catalogue-load-once icons-shutdown tui-unicode-key gui-update-queue \
     gui-operation-app flatpak-category cache-safety task-wait-timeout \
-    error-handling; do
+    registry-lookup search-blob-cache error-handling; do
     check_rc "regression: $regression" 0 python3 tests/regressions.py "$regression"
 done
 

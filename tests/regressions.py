@@ -426,6 +426,51 @@ def check_task_wait_timeout() -> None:
         fail("команда не завершилась после таймаута")
 
 
+def check_registry_lookup() -> None:
+    """Реестр spm учитывается магазином: установка из терминала удаляется из GUI."""
+    import importlib
+
+    import spi_store.installed as installed_module
+    from spi_store.model import SOURCE_SPI, App
+
+    state = tempfile.mkdtemp(prefix="spi-registry-")
+    previous = os.environ.get(installed_module.REGISTRY_ENV)
+    os.environ[installed_module.REGISTRY_ENV] = state
+    try:
+        with open(os.path.join(state, "installed.tsv"), "w", encoding="utf-8") as handle:
+            handle.write("dropbox\tdropbox-nvidia\n")
+        index = installed_module.InstalledIndex()
+        index.dpkg = {"dropbox-nvidia": "ii"}
+        index.resolved = {}
+        app = App(name="dropbox", source=SOURCE_SPI,
+                  identifier="https://example.org/dropbox.deb")
+        candidates = index.candidates_for(app)
+        if candidates != ["dropbox-nvidia"]:
+            fail("реестр spm не учтён: %r" % candidates)
+        index.dpkg = {}
+        if index.candidates_for(app):
+            fail("реестр вернул неустановленный пакет")
+    finally:
+        if previous is None:
+            os.environ.pop(installed_module.REGISTRY_ENV, None)
+        else:
+            os.environ[installed_module.REGISTRY_ENV] = previous
+
+
+def check_search_blob_cache() -> None:
+    """search_blob считается один раз, но содержит все поля."""
+    from spi_store.model import App
+
+    app = App(name="Chrome", developer="Google", description="Browser",
+              category="browser", identifier="google-chrome-stable")
+    first = app.search_blob
+    if app.search_blob is not first:
+        fail("search_blob пересчитывается при каждом обращении")
+    for word in ("chrome", "google", "browser", "google-chrome-stable"):
+        if word not in first:
+            fail("search_blob не содержит %r: %r" % (word, first))
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -485,6 +530,8 @@ CHECKS = {
     "flatpak-category": check_flatpak_category,
     "cache-safety": check_cache_safety,
     "task-wait-timeout": check_task_wait_timeout,
+    "registry-lookup": check_registry_lookup,
+    "search-blob-cache": check_search_blob_cache,
     "error-handling": check_error_handling,
 }
 
