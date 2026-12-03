@@ -5,15 +5,15 @@
 Это форк [SPI 2.0](https://github.com/Kolyadual/spi) от Kolyadual с исправлением
 регрессий, ошибок и переработкой опасных мест.
 
-**Версия:** 4.3.0~pre-release-v4-1 (метка `PRE-RELEASE-V4`)  
+**Версия:** 4.3.0~pre-release-v4-2 (метка `PRE-RELEASE-V4`)  
 **Лицензия:** GNU GPL v3.0 или новее  
-**Пакет:** `spi_v4.3.0~pre-release-v4-1.deb` (архитектура `all`)
+**Пакет:** `spi_v4.3.0~pre-release-v4-2.deb` (архитектура `all`)
 
 ---
 
 ## Что нового в v4.3.0 (PRE-RELEASE-V4)
 
-Сборка `4.3.0~pre-release-v4-1`, метка `PRE-RELEASE-V4`. Это предрелизная сборка:
+Сборка `4.3.0~pre-release-v4-2`, метка `PRE-RELEASE-V4`. Это предрелизная сборка:
 функциональность закрыта, но интерфейс и форматы ещё могут меняться до
 стабильного выпуска.
 
@@ -225,13 +225,13 @@ SPI сам установит отсутствующий бэкенд при п�
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y ./spi_v4.3.0~pre-release-v4-1.deb
+sudo apt-get install -y ./spi_v4.3.0~pre-release-v4-2.deb
 ```
 
 Если `apt-get install ./...` недоступен:
 
 ```bash
-sudo dpkg -i spi_v4.3.0~pre-release-v4-1.deb
+sudo dpkg -i spi_v4.3.0~pre-release-v4-2.deb
 sudo apt-get -f install -y
 ```
 
@@ -247,7 +247,7 @@ spi store
 ### Обновление с v2
 
 ```bash
-sudo apt-get install -y ./spi_v4.3.0~pre-release-v4-1.deb
+sudo apt-get install -y ./spi_v4.3.0~pre-release-v4-2.deb
 ```
 
 Файлы в `/etc/spi/repo/` объявлены как `conffiles`, поэтому ваш изменённый
@@ -438,7 +438,7 @@ podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
 '
 ```
 
-Результат: `spi_v4.3.0~pre-release-v4-1.deb` в корне проекта.
+Результат: `spi_v4.3.0~pre-release-v4-2.deb` в корне проекта.
 
 Полный набор проверок (shellcheck, py_compile, lintian, функциональные тесты):
 
@@ -453,7 +453,7 @@ podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
 '
 ```
 
-Набор: **337 проверок**, включая shellcheck, py_compile, lintian и запуск
+Набор: **339 проверок**, включая shellcheck, py_compile, lintian и запуск
 графического режима под Xvfb. Все проверки проходят на Debian 13.
 
 Контейнер после сборки удаляется; на хосте остаются только исходники и

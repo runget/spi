@@ -23,7 +23,7 @@ for file in src/spi src/spm src/rdt src/store packages.txt drivers.txt README.md
     [ -f "$ROOT/$file" ] || { echo "Ошибка: отсутствует $file" >&2; exit 1; }
 done
 
-# VERSION продублирован в четырёх файлах: рассинхрон при релизе ловится здесь,
+# VERSION продублирован в пяти файлах: рассинхрон при релизе ловится здесь,
 # а не после публикации пакета с разными версиями в --version и в контроле.
 check_version() {
     local file="$1" pattern="$2" found
@@ -37,6 +37,7 @@ check_version src/spi '^VERSION="[^"]+"'
 check_version src/spm '^VERSION = "[^"]+"'
 check_version src/rdt '^VERSION="[^"]+"'
 check_version src/spi_store/__init__.py '^VERSION = "[^"]+"'
+check_version src/store '^Version [0-9][^ ]*[0-9]'
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf -- "$STAGE"' EXIT

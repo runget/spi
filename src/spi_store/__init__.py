@@ -5,7 +5,7 @@
 интерфейсы: полноэкранный TUI на curses и запасной текстовый режим.
 """
 
-VERSION = "4.3.0~pre-release-v4-1"
+VERSION = "4.3.0~pre-release-v4-2"
 RELEASE = "pre-release-v4"
 PRODUCT = "SPI Store"
 TAGLINE = "магазин приложений"

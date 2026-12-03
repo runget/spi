@@ -888,7 +888,7 @@ check_rc "spi help упоминает магазин" 0 \
 check_rc "список пакетов не перезаписан обновлением" 0 sh -c \
     "! grep -q 'Обновлено автоматически SPM' packages.txt"
 check_rc "версия пакета — pre-release-v4" 0 \
-    grep -q '4.3.0~pre-release-v4-1' packaging/control
+    grep -q '4.3.0~pre-release-v4-2' packaging/control
 check_rc "в control есть GTK-зависимости" 0 \
     grep -q 'gir1.2-gtk-3.0' packaging/control
 check_rc "repo-update по умолчанию — upstream Kolyadual" 0 \

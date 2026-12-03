@@ -1,6 +1,6 @@
-spi (4.3.0~pre-release-v4-1) unstable; urgency=medium
+spi (4.3.0~pre-release-v4-2) unstable; urgency=medium
 
-  * Post-audit hardening and release polish.
+  * Post-audit hardening and release polish. Build v4-2.
   * Security: archive symlinks are resolved relative to the application
     directory (and re-checked on the final path), so a crafted archive can
     no longer expose /etc/shadow through /usr/share/applications.
@@ -23,7 +23,7 @@ spi (4.3.0~pre-release-v4-1) unstable; urgency=medium
     the four VERSION copies and updates SHA256SUMS, and lintian is clean.
   * spi store falls back to the terminal interface when GTK or a display is
     unavailable; CI builds the package and runs the full smoke suite.
-  * Test suite extended to 337 checks.
+  * Test suite extended to 339 checks.
 
  -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Thu, 03 Dec 2026 18:00:00 +0300
 
