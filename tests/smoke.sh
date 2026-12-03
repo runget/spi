@@ -408,6 +408,9 @@ check_rc "spi store без TTY завершается" 0 bash -c \
     "printf '1\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
 assert_contains "текстовый режим показывает меню" "Главное меню"
 assert_contains "текстовый режим показывает каталог" "good"
+check_rc "текстовый режим: загруженные файлы" 0 bash -c \
+    "printf '7\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "список загрузок пуст" "Загруженных пакетов нет"
 check_rc "spi store tui --text форсирует текст" 0 bash -c \
     "printf '0\n' | env $STORE_ENV spi store tui --text --source spi --no-apt --no-flatpak"
 assert_contains "tui --text показывает меню" "Главное меню"
@@ -887,6 +890,12 @@ if command -v lintian >/dev/null 2>&1; then
 else
     echo "  skip lintian (не установлен)"
 fi
+
+echo "== Удаление пакета =="
+check_rc "purge пакета" 0 apt-get purge -y spi
+assert_no_file "/etc/spi удалён при purge" "/etc/spi"
+assert_no_file "/var/cache/spi удалён при purge" "/var/cache/spi"
+assert_no_file "/usr/bin/spi удалён" "/usr/bin/spi"
 
 cleanup
 trap - EXIT

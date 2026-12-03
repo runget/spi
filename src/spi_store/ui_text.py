@@ -132,7 +132,8 @@ class TextUI:
         self.line("  4) Обновить список пакетов репозитория")
         self.line("  5) Очистить кэш загрузок")
         self.line("  6) Обновить систему (APT и Flatpak)")
-        self.line("  7) Справка")
+        self.line("  7) Загруженные файлы")
+        self.line("  8) Справка")
         self.line("  0) Выход")
         choice = self.ask_int("Выберите пункт: ", 0)
         if choice is None:
@@ -153,9 +154,27 @@ class TextUI:
         elif choice == 6:
             self.run_task(self.actions.update_system(), "Обновление системы")
         elif choice == 7:
+            self.show_downloads()
+        elif choice == 8:
             self.show_help()
         elif choice == 0:
             self.running = False
+
+    def show_downloads(self) -> None:
+        """Показывает содержимое кэша загрузок."""
+        self.line("")
+        files = self.actions.downloaded_files()
+        if not files:
+            self.set_message("[i] Загруженных пакетов нет")
+            return
+        rows = [
+            [str(index), elide(os.path.basename(path), 70), human_size(size)]
+            for index, (path, size) in enumerate(files, 1)
+        ]
+        for line in format_table(rows, ["№", "Файл", "Размер"]):
+            self.line(line)
+        self.line("")
+        self.set_message("[i] Всего файлов: %d" % len(files))
 
     def search_menu(self) -> None:
         answer = self.ask("Поисковый запрос (Enter — сброс): ")
