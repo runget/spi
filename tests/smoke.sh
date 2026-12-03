@@ -409,11 +409,22 @@ check_rc "spi store без TTY завершается" 0 bash -c \
 assert_contains "текстовый режим показывает меню" "Главное меню"
 assert_contains "текстовый режим показывает каталог" "good"
 check_rc "текстовый режим: загруженные файлы" 0 bash -c \
-    "printf '7\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+    "printf '6\n3\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
 assert_contains "список загрузок пуст" "Загруженных пакетов нет"
 check_rc "текстовый режим: установка из файла" 0 bash -c \
-    "printf '8\n/nonexistent/file.deb\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+    "printf '5\n1\n/nonexistent/file.deb\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
 assert_contains "текстовый режим: файл не найден" "Файл не найден"
+check_rc "текстовый режим: обновления" 0 bash -c \
+    "printf '4\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим: раздел обновлений" "Обновлени"
+check_rc "текстовый режим: установка из другого дистрибутива" 0 bash -c \
+    "printf '5\n2\n\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим: выбор Fedora" "Fedora"
+check_rc "текстовый режим: настройки" 0 bash -c \
+    "printf '7\n\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+assert_contains "текстовый режим: адрес списка пакетов" "Адрес списка пакетов"
+check_rc "spi store updates" 0 env $STORE_ENV spi store updates
+assert_not_contains "spi store updates без ошибок" "[!]"
 check_rc "spi store tui --text форсирует текст" 0 bash -c \
     "printf '0\n' | env $STORE_ENV spi store tui --text --source spi --no-apt --no-flatpak"
 assert_contains "tui --text показывает меню" "Главное меню"
@@ -565,6 +576,7 @@ check_rc "относительная ссылка за пределы архив
     spi install --archive "$WORK/symlinkapp2.tar.gz"
 assert_contains "сообщение о выходе за пределы" "выходит за пределы архива"
 assert_no_file "приложение с относительной ссылкой не установлено" "/opt/symlinkapp2"
+
 
 # Обход старой проверки: ссылка считается от корня распаковки, а приложение
 # ставится из вложенного каталога. В архиве ссылка ведёт на безобидную
@@ -836,7 +848,8 @@ for regression in repo-url cleanup-no-shell archive-catalogue catalog-stats \
     spi-installed-heuristics ops-env ops-queue catalog-dedup \
     catalogue-load-once icons-shutdown tui-unicode-key gui-update-queue \
     gui-operation-app flatpak-category cache-safety task-wait-timeout \
-    registry-lookup search-blob-cache gui-fallback error-handling; do
+    registry-lookup search-blob-cache gui-fallback install-local \
+    update-app-commands error-handling; do
     check_rc "regression: $regression" 0 python3 tests/regressions.py "$regression"
 done
 

@@ -12,6 +12,7 @@ import curses
 import locale
 import subprocess
 import sys
+import threading
 import time
 from collections import deque
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -61,7 +62,7 @@ HELP_LINES = [
     ("s", "изменить сортировку"),
     ("f", "показывать только установленные"),
     ("u", "обновить список пакетов репозитория"),
-    ("U", "обновить систему (APT и Flatpak)"),
+    ("U", "обновить всё: APT, Flatpak, контейнеры"),
     ("c", "очистить кэш загрузок"),
     ("R", "перечитать каталог"),
     ("l", "показать журнал операций"),
@@ -163,6 +164,10 @@ class CursesUI:
         self.exit_code = 0
         self._visible: Optional[List[App]] = None
         self.loader = None
+        #: Список обновлений грузится в фоне, чтобы окно не замирало.
+        self.update_apps: Optional[List[App]] = None
+        self.updates_loading = False
+        self.updates_ready = False
 
     # ------------------------------------------------------------------
     # Запуск
@@ -213,7 +218,19 @@ class CursesUI:
         return self.exit_code
 
     def poll_loader(self) -> None:
-        """Подхватывает каталог, догруженный в фоне."""
+        """Подхватывает каталог и список обновлений, догруженные в фоне."""
+        if self.updates_ready:
+            self.updates_ready = False
+            self.invalidate()
+            self.rebuild_sidebar()
+            if self.source == "updates":
+                count = len(self.update_apps or [])
+                if count:
+                    self.set_message("[i] Доступно обновлений: %d" % count)
+                else:
+                    self.set_message("[OK] Обновлений нет", "ok")
+            else:
+                self.set_message("[i] Проверка обновлений завершена")
         loader = self.loader
         if loader is None:
             return
@@ -266,6 +283,10 @@ class CursesUI:
         self._visible = None
 
     def visible_apps(self) -> List[App]:
+        if self.source == "updates":
+            if self._visible is None:
+                self._visible = self.catalog.sort(self.update_apps or [], self.sort_mode)
+            return self._visible
         if self._visible is None:
             apps = self.catalog.filter(
                 source=self.source,
@@ -277,9 +298,15 @@ class CursesUI:
         return self._visible
 
     def rebuild_sidebar(self) -> None:
+        updates_label = "Обновления"
+        if self.updates_loading:
+            updates_label += " (…) "
+        elif self.update_apps is not None:
+            updates_label += " (%d)" % len(self.update_apps)
         entries = [
             SidebarEntry("Все приложения", "all"),
             SidebarEntry("Установленные", "installed"),
+            SidebarEntry(updates_label.strip(), "updates"),
             SidebarEntry("SPI-репозиторий", "source", SOURCE_SPI),
             SidebarEntry("APT", "source", SOURCE_APT),
             SidebarEntry("Flatpak", "source", SOURCE_FLATPAK),
@@ -906,13 +933,14 @@ class CursesUI:
             self.start_task(self.actions.update_repo(), "Обновление списка пакетов")
             return
         if key == ord("U"):
-            self.start_task(self.actions.update_system(), "Обновление системы")
+            self.start_update()
             return
         if key == ord("c"):
             self.start_task(self.actions.cleanup_cache(), "Очистка кэша")
             return
         if key == ord("R"):
             self.set_message("[..] Перечитываю каталог…")
+            self.update_apps = None
             if self.loader is not None:
                 self.loader.reload()
             elif self.index is not None:
@@ -952,6 +980,10 @@ class CursesUI:
         if app is None:
             return
         options = []
+        if app.source.endswith("-update"):
+            options = ["Обновить", "Показать подробности", "Отмена"]
+            self.open_dialog("choose", "Обновление", options, tag="actions")
+            return
         if app.installed:
             options.append("Удалить")
         else:
@@ -975,6 +1007,11 @@ class CursesUI:
         elif entry.kind == "installed":
             self.only_installed = True
             self.category = CATEGORY_ALL
+        elif entry.kind == "updates":
+            self.source = "updates"
+            self.category = CATEGORY_ALL
+            self.only_installed = False
+            self.ensure_updates()
         elif entry.kind == "source":
             self.source = entry.value
             self.category = CATEGORY_ALL
@@ -1000,6 +1037,12 @@ class CursesUI:
     def run_action(self, index: int) -> None:
         app = self.current_app()
         if app is None:
+            return
+        if app.source.endswith("-update"):
+            if index == 0:
+                self.start_update(app)
+            elif index == 1:
+                self.show_details(app)
             return
         if index == 0:
             if app.installed:
@@ -1078,6 +1121,35 @@ class CursesUI:
         if self.start_task(self.actions.remove(app, packages), "Удаление %s" % app.name):
             self.task_app = app
 
+    def ensure_updates(self, force: bool = False) -> None:
+        """Запускает фоновую проверку обновлений один раз."""
+        if self.updates_loading:
+            return
+        if self.update_apps is not None and not force:
+            return
+        self.updates_loading = True
+        self.updates_ready = False
+        self.rebuild_sidebar()
+        threading.Thread(target=self._load_updates, name="spi-updates", daemon=True).start()
+
+    def _load_updates(self) -> None:
+        try:
+            from .gui.catalogue import list_updates
+
+            apps = list_updates()
+        except Exception:  # noqa: BLE001 — проверка не должна ронять магазин
+            apps = []
+        self.update_apps = apps
+        self.updates_loading = False
+        self.updates_ready = True
+
+    def start_update(self, app: Optional[App] = None) -> None:
+        """Обновляет один пакет или всё сразу (U)."""
+        if app is None:
+            self.start_task(self.actions.update_system(), "Обновление системы")
+        else:
+            self.start_task(self.actions.update_app(app), "Обновление %s" % app.name)
+
     def install_file(self, path: str) -> None:
         """Установка локального .deb/.rpm/архива без выхода из TUI."""
         task = self.actions.install_local(path)
@@ -1130,6 +1202,9 @@ class CursesUI:
             self.index.refresh()
             for app in self.catalog.apps:
                 app.installed = self.index.is_installed(app)
+        if self.source == "updates":
+            self.update_apps = None
+            self.ensure_updates()
         self.refresh_view()
         self.rebuild_sidebar()
 

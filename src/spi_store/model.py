@@ -18,6 +18,11 @@ SOURCE_LABELS = {
     SOURCE_APT: "APT",
     SOURCE_FLATPAK: "Flatpak",
     SOURCE_DRIVERS: "Драйверы",
+    # Виртуальные источники раздела «Обновления».
+    "apt-update": "APT",
+    "flatpak-update": "Flatpak",
+    "yum-update": "Fedora",
+    "aur-update": "Arch",
 }
 
 CATEGORY_ALL = "all"

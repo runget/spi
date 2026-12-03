@@ -547,6 +547,33 @@ def check_install_local() -> None:
         fail("install_local принял неподдерживаемый файл")
 
 
+def check_update_app_commands() -> None:
+    """Обновление пакета строит команду под свой источник."""
+    from unittest import mock
+
+    from spi_store.actions import StoreActions, Task
+    from spi_store.model import App
+
+    actions = StoreActions(host=None)
+    with mock.patch.object(Task, "start", lambda self: self):
+        flatpak = actions.update_app(
+            App(name="Example", source="flatpak-update", identifier="org.example.App")
+        )
+        if flatpak.argv[:2] != ["flatpak", "update"] or not {"--system", "--user"} & set(flatpak.argv):
+            fail("неверная команда обновления Flatpak: %r" % flatpak.argv)
+        apt = actions.update_app(
+            App(name="htop", source="apt-update", identifier="htop")
+        )
+        if apt.argv[-2:] != ["--only-upgrade", "htop"]:
+            fail("неверная команда обновления APT: %r" % apt.argv)
+        bad = actions.update_app(
+            App(name="evil", source="apt-update", identifier="--dangerous")
+        )
+        bad.poll()
+        if bad.returncode != 1 or "Некорректное имя" not in "\n".join(bad.output):
+            fail("update_app принял некорректное имя пакета")
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -610,6 +637,7 @@ CHECKS = {
     "search-blob-cache": check_search_blob_cache,
     "gui-fallback": check_gui_fallback,
     "install-local": check_install_local,
+    "update-app-commands": check_update_app_commands,
     "error-handling": check_error_handling,
 }
 

@@ -129,12 +129,11 @@ class TextUI:
         self.line("  1) Каталог приложений")
         self.line("  2) Поиск по каталогу")
         self.line("  3) Установленные приложения")
-        self.line("  4) Обновить список пакетов репозитория")
-        self.line("  5) Очистить кэш загрузок")
-        self.line("  6) Обновить систему (APT и Flatpak)")
-        self.line("  7) Загруженные файлы")
-        self.line("  8) Установить из файла")
-        self.line("  9) Справка")
+        self.line("  4) Обновления приложений и системы")
+        self.line("  5) Установка: файл или другой дистрибутив")
+        self.line("  6) Список пакетов и кэш")
+        self.line("  7) Настройки")
+        self.line("  8) Справка")
         self.line("  0) Выход")
         choice = self.ask_int("Выберите пункт: ", 0)
         if choice is None:
@@ -149,19 +148,125 @@ class TextUI:
             self.catalog_menu()
             self.only_installed = False
         elif choice == 4:
-            self.run_task(self.actions.update_repo(), "Обновление списка пакетов")
+            self.updates_menu()
         elif choice == 5:
-            self.run_task(self.actions.cleanup_cache(), "Очистка кэша")
+            self.install_menu()
         elif choice == 6:
-            self.run_task(self.actions.update_system(), "Обновление системы")
+            self.maintenance_menu()
         elif choice == 7:
-            self.show_downloads()
+            self.show_settings()
         elif choice == 8:
-            self.install_file()
-        elif choice == 9:
             self.show_help()
         elif choice == 0:
             self.running = False
+
+    def updates_menu(self) -> None:
+        """Доступные обновления APT, Flatpak и контейнеров."""
+        self.line("")
+        self.set_message("[..] Проверяю обновления…")
+        try:
+            from .gui.catalogue import list_updates
+
+            apps = list_updates()
+        except Exception as exc:  # noqa: BLE001 — проверка не должна ронять меню
+            self.set_message("[!] Не удалось проверить обновления: %s" % exc, "err")
+            return
+        if not apps:
+            self.set_message("[OK] Обновлений нет", "ok")
+            return
+        rows = [
+            [str(index), elide(app.name, 40), app.source_label, app.version or "-"]
+            for index, app in enumerate(apps, 1)
+        ]
+        for line in format_table(rows, ["№", "Пакет", "Источник", "Версия"]):
+            self.line(line)
+        self.line("")
+        answer = self.ask("Номер пакета, a — обновить всё, 0 — назад: ")
+        if answer is None or answer.strip() in ("", "0"):
+            return
+        if answer.strip().lower() in ("a", "all", "в", "все"):
+            if self.confirm("Обновить всё: APT, Flatpak и контейнеры?"):
+                self.run_task(self.actions.update_system(), "Обновление системы")
+            return
+        try:
+            number = int(answer)
+        except ValueError:
+            self.set_message("[!] Введите номер пакета, a или 0")
+            return
+        if not 1 <= number <= len(apps):
+            self.set_message("[!] Нет обновления с номером %d" % number)
+            return
+        app = apps[number - 1]
+        if not self.confirm("Обновить %s?" % app.name):
+            return
+        self.run_task(self.actions.update_app(app), "Обновление %s" % app.name)
+
+    def install_menu(self) -> None:
+        """Локальный файл или пакет из другого дистрибутива."""
+        while True:
+            self.line("")
+            self.line("Установка:")
+            self.line("  1) Локальный .deb/.rpm/tar-архив")
+            self.line("  2) Из Fedora (dnf, контейнер)")
+            self.line("  3) Из Arch (AUR, контейнер)")
+            self.line("  0) Назад")
+            choice = self.ask_int("Выберите пункт: ", 0)
+            if choice is None:
+                return
+            if choice == 1:
+                self.install_file()
+                return
+            if choice in (2, 3):
+                kind = "yum" if choice == 2 else "aur"
+                label = "Fedora (dnf)" if choice == 2 else "Arch (AUR)"
+                package = self.ask("Имя пакета для %s: " % label)
+                if package is None or not package.strip():
+                    return
+                self.run_task(
+                    self.actions.install_in_container(kind, package.strip()),
+                    "Установка %s в %s" % (package.strip(), label),
+                )
+                return
+            return
+
+    def maintenance_menu(self) -> None:
+        """Обновление списка пакетов, кэш и загруженные файлы."""
+        while True:
+            self.line("")
+            self.line("Список пакетов и кэш:")
+            self.line("  1) Обновить список пакетов репозитория")
+            self.line("  2) Очистить кэш загрузок")
+            self.line("  3) Показать загруженные файлы")
+            self.line("  0) Назад")
+            choice = self.ask_int("Выберите пункт: ", 0)
+            if choice is None:
+                return
+            if choice == 1:
+                self.run_task(self.actions.update_repo(), "Обновление списка пакетов")
+                return
+            if choice == 2:
+                self.run_task(self.actions.cleanup_cache(), "Очистка кэша")
+                return
+            if choice == 3:
+                self.show_downloads()
+                return
+            return
+
+    def show_settings(self) -> None:
+        """Адрес списка пакетов SPI."""
+        current = self.actions.repo_url()
+        self.line("")
+        self.line("Настройки SPI Store")
+        self.rule()
+        self.line("Адрес списка пакетов: %s" % (current or "по умолчанию"))
+        answer = self.ask("Новый адрес (Enter — оставить, - — сбросить): ")
+        if answer is None or not answer.strip():
+            return
+        url = "" if answer.strip() == "-" else answer.strip()
+        task = self.actions.set_repo_url(url)
+        code = self.run_task(task, task.title)
+        if code == 0:
+            self.set_message("[OK] Адрес списка пакетов обновлён", "ok")
 
     def install_file(self) -> None:
         """Установка локального .deb, .rpm или архива с init.conf."""
@@ -397,13 +502,14 @@ class TextUI:
             ("i / r / d", "установить / удалить / скачать"),
             ("/", "поиск"),
             ("s / f", "сортировка / фильтр установленных"),
-            ("u / U / c", "обновить список / обновить систему / очистить кэш"),
+            ("u / U / c", "обновить список / обновить всё / очистить кэш"),
             ("R / l", "перечитать каталог / журнал"),
             ("? / q", "справка / выход"),
         ):
             self.line("  %-12s %s" % (key, description))
         self.line("")
-        self.line("Текстовый режим: то же самое через меню и номера.")
+        self.line("Текстовый режим: обновления, установка из файла и из Fedora/Arch,")
+        self.line("настройка адреса списка пакетов и обслуживание кэша — через меню.")
         self.rule()
 
     # ------------------------------------------------------------------

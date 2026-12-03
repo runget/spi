@@ -340,6 +340,83 @@ class StoreActions:
             env=environment,
         )
 
+    def install_in_container(self, kind: str, package: str) -> Task:
+        """Установка пакета Fedora или Arch в контейнер distrobox."""
+        package = (package or "").strip()
+        if kind not in ("yum", "aur"):
+            return self._failed_task("Неизвестный контейнер: %s" % kind)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:@-]*", package):
+            return self._failed_task("Некорректное имя пакета: %s" % package)
+        flag = "--yum" if kind == "yum" else "--aur"
+        label = "Fedora" if kind == "yum" else "Arch"
+        return self._task(
+            "Установка %s в контейнер %s" % (package, label),
+            [shutil.which("spi") or "/usr/bin/spi", "install", flag, package],
+        )
+
+    def update_app(self, app: App) -> Task:
+        """Обновление одного пакета из списка найденных обновлений."""
+        identifier = (app.identifier or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:@-]*", identifier):
+            return self._failed_task("Некорректное имя пакета: %s" % identifier)
+        if app.source == "apt-update":
+            if not self.prepare_root():
+                return self._failed_task("Обновление отменено")
+            return self._apt_task(
+                "Обновление %s" % app.name,
+                ["apt-get", "install", "-y", "--only-upgrade", identifier],
+            )
+        if app.source == "flatpak-update":
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", identifier):
+                return self._failed_task("Некорректный идентификатор Flatpak: %s" % identifier)
+            return self._task(
+                "Обновление %s" % app.name,
+                ["flatpak", "update", self.flatpak_scope(), "-y", identifier],
+            )
+        if app.source in ("yum-update", "aur-update"):
+            flag = "--yum" if app.source == "yum-update" else "--aur"
+            return self._task(
+                "Обновление %s" % app.name,
+                [shutil.which("spi") or "/usr/bin/spi", "install", flag, identifier],
+            )
+        return self._failed_task("Неизвестный источник обновления: %s" % app.source)
+
+    @staticmethod
+    def repo_url_file() -> str:
+        return os.path.join(os.environ.get("SPI_REPO_DIR", "/etc/spi/repo"), "repo.url")
+
+    def repo_url(self) -> str:
+        """Адрес списка пакетов SPI, заданный пользователем."""
+        env = os.environ.get("SPI_REPO_URL")
+        if env:
+            return env
+        try:
+            with open(self.repo_url_file(), "r", encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        return line
+        except OSError:
+            pass
+        return ""
+
+    def set_repo_url(self, url: str) -> Task:
+        """Сохраняет адрес списка пакетов; пустая строка сбрасывает его."""
+        url = (url or "").strip()
+        if url and not re.match(r"^https?://", url):
+            return self._failed_task("Адрес должен начинаться с http:// или https://")
+        if not self.prepare_root():
+            return self._failed_task("Сохранение адреса отменено")
+        if not url:
+            return self._task(
+                "Сброс адреса списка пакетов",
+                ["rm", "-f", self.repo_url_file()],
+            )
+        return self._task(
+            "Сохранение адреса списка пакетов",
+            [shutil.which("spi") or "/usr/bin/spi", "repo-update", url],
+        )
+
     def install_driver(self, kind: str) -> Task:
         if not self.prepare_root():
             return self._failed_task("Установка отменена")

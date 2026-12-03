@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import threading
 from typing import List, Optional
@@ -42,6 +43,8 @@ EPILOG = """\
   spi store json               каталог в JSON
   spi store search <запрос>    поиск по каталогу
   spi store update             обновить список пакетов репозитория
+  spi store updates            показать доступные обновления
+  spi store upgrade            обновить APT, Flatpak и контейнеры (нужен root)
 
 Примеры:
   spi store
@@ -49,9 +52,10 @@ EPILOG = """\
   spi store list --category games
   spi store search chrome
   spi store json --source spi
+  spi store updates
 """
 
-COMMANDS = ("gui", "tui", "list", "json", "search", "update")
+COMMANDS = ("gui", "tui", "list", "json", "search", "update", "updates", "upgrade")
 ALIASES = {
     "text": "tui",
     "terminal": "tui",
@@ -233,6 +237,36 @@ def run_update(actions: StoreActions) -> int:
     return code
 
 
+def run_updates() -> int:
+    """Печатает доступные обновления APT, Flatpak и контейнеров."""
+    from .gui.catalogue import list_updates
+
+    apps = list_updates()
+    if not apps:
+        sys.stdout.write("Обновлений нет\n")
+        return 0
+    rows = [
+        [str(index), elide(app.name, 40), app.source_label, app.version or "-"]
+        for index, app in enumerate(apps, 1)
+    ]
+    for line in format_table(rows, ["№", "Пакет", "Источник", "Версия"]):
+        sys.stdout.write(line + "\n")
+    sys.stdout.write(
+        "\nВсего обновлений: %d. Обновить всё: sudo spi update\n" % len(apps)
+    )
+    return 0
+
+
+def run_upgrade() -> int:
+    """Полное обновление системы через `spi update` (нужен root)."""
+    if os.geteuid() != 0:
+        sys.stderr.write("[!] Для обновления нужны права root: sudo spi update\n")
+        return 2
+    from .gui.commands import spi_binary
+
+    return subprocess.call([spi_binary(), "update"])
+
+
 def apply_options(ui, args) -> None:
     """Переносит параметры командной строки в состояние интерфейса."""
     if getattr(args, "source", "all") and args.source != "all":
@@ -338,6 +372,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if command == "update":
         loader.load_all()
         return run_update(actions)
+
+    if command == "updates":
+        return run_updates()
+
+    if command == "upgrade":
+        return run_upgrade()
 
     if command in ("list", "json", "search"):
         loader.load_all()
