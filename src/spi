@@ -129,7 +129,9 @@ ensure_alien() {
 container_exists() {
     local name="$1"
     have distrobox || return 1
-    as_user distrobox list 2>/dev/null | grep -Eq "\\|[[:space:]]*${name}[[:space:]]*\\|"
+    # Без -q: под set -o pipefail ранний выход grep даёт SIGPIPE писалке
+    # (distrobox list), и pipeline ложно считается неуспешным.
+    as_user distrobox list 2>/dev/null | grep -E "\\|[[:space:]]*${name}[[:space:]]*\\|" >/dev/null
 }
 
 ensure_container() {
