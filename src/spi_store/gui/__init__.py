@@ -12,7 +12,7 @@ import sys
 from .. import PRODUCT, RELEASE, TAGLINE, VERSION
 
 #: Полная метка релиза.
-CHANNEL_LABEL = "PRE-RELEASE-V4"
+CHANNEL_LABEL = "v4"
 
 #: Короткая метка для интерфейса.
 SHORT_LABEL = "V4.3.0"

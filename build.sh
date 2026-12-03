@@ -61,7 +61,7 @@ install -Dm644 packages.txt               "$STAGE/etc/spi/repo/packages.txt"
 install -Dm644 drivers.txt                "$STAGE/etc/spi/repo/drivers.txt"
 install -Dm644 README.md                  "$STAGE/usr/share/doc/spi/README.md"
 install -Dm644 packaging/copyright        "$STAGE/usr/share/doc/spi/copyright"
-install -Dm644 packaging/changelog        "$STAGE/usr/share/doc/spi/changelog.Debian"
+install -Dm644 packaging/changelog        "$STAGE/usr/share/doc/spi/changelog"
 install -Dm644 packaging/spi.1            "$STAGE/usr/share/man/man1/spi.1"
 install -Dm644 packaging/rdt.1            "$STAGE/usr/share/man/man1/rdt.1"
 install -Dm644 packaging/spi-store.1      "$STAGE/usr/share/man/man1/spi-store.1"
@@ -72,7 +72,7 @@ install -Dm644 packaging/spi.lintian-overrides \
 install -Dm644 packaging/icons/org.runget.spi.Store.svg \
     "$STAGE/usr/share/icons/hicolor/scalable/apps/org.runget.spi.Store.svg"
 
-gzip -9n "$STAGE/usr/share/doc/spi/changelog.Debian"
+gzip -9n "$STAGE/usr/share/doc/spi/changelog"
 gzip -9n "$STAGE/usr/share/man/man1/spi.1"
 gzip -9n "$STAGE/usr/share/man/man1/rdt.1"
 gzip -9n "$STAGE/usr/share/man/man1/spi-store.1"

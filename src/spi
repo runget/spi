@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPI - System Package Installer
-# Version 4.3.0~pre-release-v4-2 (fork of SPI 2.0 by Kolyadual)
+# Version 4.3.0 (fork of SPI 2.0 by Kolyadual)
 # License: GPL-3.0-or-later
 
 set -o pipefail
 
-VERSION="4.3.0~pre-release-v4-2"
+VERSION="4.3.0"
 SPI_LIBDIR="${SPI_LIBDIR:-/usr/share/spi}"
 SPM="${SPI_LIBDIR}/spm"
 RDT="${SPI_LIBDIR}/rdt"

@@ -1,21 +1,20 @@
-# SPI v4.3.0 — PRE-RELEASE-V4
+# SPI v4.3.0 — стабильный релиз v4
 
 Универсальный установщик пакетов для Debian 13/12, Ubuntu, Linux Mint, ZorinOS
 и Runget OS. Основная целевая система — **Debian 13 (trixie)**.
 Это форк [SPI 2.0](https://github.com/Kolyadual/spi) от Kolyadual с исправлением
 регрессий, ошибок и переработкой опасных мест.
 
-**Версия:** 4.3.0~pre-release-v4-2 (метка `PRE-RELEASE-V4`)  
+**Версия:** 4.3.0 (релиз `v4`)  
 **Лицензия:** GNU GPL v3.0 или новее  
-**Пакет:** `spi_v4.3.0~pre-release-v4-2.deb` (архитектура `all`)
+**Пакет:** `spi_v4.3.0.deb` (архитектура `all`)
 
 ---
 
-## Что нового в v4.3.0 (PRE-RELEASE-V4)
+## Что нового в v4.3.0
 
-Сборка `4.3.0~pre-release-v4-2`, метка `PRE-RELEASE-V4`. Это предрелизная сборка:
-функциональность закрыта, но интерфейс и форматы ещё могут меняться до
-стабильного выпуска.
+Стабильный релиз `v4` (версия `4.3.0`). Функциональность и форматы файлов
+зафиксированы для линейки v4; исправления выходят в этой же версии.
 
 ### Графический режим закрывает все функции SPI
 
@@ -233,13 +232,13 @@ SPI сам установит отсутствующий бэкенд при п�
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y ./spi_v4.3.0~pre-release-v4-2.deb
+sudo apt-get install -y ./spi_v4.3.0.deb
 ```
 
 Если `apt-get install ./...` недоступен:
 
 ```bash
-sudo dpkg -i spi_v4.3.0~pre-release-v4-2.deb
+sudo dpkg -i spi_v4.3.0.deb
 sudo apt-get -f install -y
 ```
 
@@ -255,7 +254,7 @@ spi store
 ### Обновление с v2
 
 ```bash
-sudo apt-get install -y ./spi_v4.3.0~pre-release-v4-2.deb
+sudo apt-get install -y ./spi_v4.3.0.deb
 ```
 
 Файлы в `/etc/spi/repo/` объявлены как `conffiles`, поэтому ваш изменённый
@@ -465,7 +464,7 @@ podman run --rm -it -v "$PWD:/src:Z" -w /src debian:trixie bash -lc '
 '
 ```
 
-Результат: `spi_v4.3.0~pre-release-v4-2.deb` в корне проекта.
+Результат: `spi_v4.3.0.deb` в корне проекта.
 
 Полный набор проверок (shellcheck, py_compile, lintian, функциональные тесты):
 
@@ -553,7 +552,7 @@ LICENSE
 
 SPI v2.0 и ранее: **Kolyadual** (2025), GNU GPL v3.0.  
 Изменения v3: **parovozvless**, **kirilldual0987** (2026).  
-Изменения v4 (pre-release-v4): **kirilldual0987** (2026).
+Изменения v4: **kirilldual0987** (2026).
 
 Это модифицированная версия; изменения перечислены в `CHANGELOG.md`.
 Полный текст лицензии — в файле `LICENSE` и
