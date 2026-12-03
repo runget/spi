@@ -88,6 +88,7 @@ class StoreWindow(Gtk.ApplicationWindow):
         self._progress_dialog = None
         self._progress_bar = None
         self._progress_view = None
+        self._destroyed = False
 
         self.icons = IconProvider()
         self.runner = OperationRunner(on_line=self._on_operation_line, on_done=self._on_operation_done)
@@ -546,12 +547,16 @@ class StoreWindow(Gtk.ApplicationWindow):
                     return
 
     def _on_remote_icon(self, app: App, pixbuf) -> None:
+        if self._destroyed:
+            return
         self._pending_icons[app.key] = pixbuf
         if not self._icon_flush_source:
             self._icon_flush_source = GLib.timeout_add(250, self._flush_icons)
 
     def _flush_icons(self) -> bool:
         self._icon_flush_source = 0
+        if self._destroyed:
+            return False
         pending = self._pending_icons
         self._pending_icons = {}
         for key, pixbuf in pending.items():
@@ -577,6 +582,8 @@ class StoreWindow(Gtk.ApplicationWindow):
         threading.Thread(target=worker, name="spi-store-updates", daemon=True).start()
 
     def _updates_loaded(self, updates: List[App]) -> bool:
+        if self._destroyed:
+            return False
         self.updates = updates
         self._rebuild_updates()
         self.progress.set_fraction(0.0)
@@ -599,6 +606,8 @@ class StoreWindow(Gtk.ApplicationWindow):
         threading.Thread(target=worker, name="spi-store-container", daemon=True).start()
 
     def _container_loaded(self, apps: List[App], source: str) -> bool:
+        if self._destroyed:
+            return False
         self._replace_source_apps(source, apps)
         self._rebuild_sidebar()
         self._rebuild_grid()
@@ -621,6 +630,8 @@ class StoreWindow(Gtk.ApplicationWindow):
         threading.Thread(target=worker, name="spi-store-reload", daemon=True).start()
 
     def _reload_finished(self) -> bool:
+        if self._destroyed:
+            return False
         self._reload_archives()
         self._rebuild_sidebar()
         self._rebuild_grid()
@@ -963,16 +974,22 @@ class StoreWindow(Gtk.ApplicationWindow):
         self._progress_view = None
 
     def _poll_operations(self) -> bool:
+        if self._destroyed:
+            return False
         self.runner.poll()
         return True
 
     def _on_operation_line(self, operation, line) -> None:
+        if self._destroyed:
+            return
         if self._progress_view is not None:
             buffer = self._progress_view.get_buffer()
             buffer.insert(buffer.get_end_iter(), line + "\n")
         self.append_journal(line)
 
     def _on_operation_done(self, operation) -> None:
+        if self._destroyed:
+            return
         if operation.error:
             self.set_status("[!] %s" % operation.error, "err")
         elif operation.ok():
@@ -1062,6 +1079,8 @@ class StoreWindow(Gtk.ApplicationWindow):
 
     def _apply_search(self) -> bool:
         self._search_timeout = 0
+        if self._destroyed:
+            return False
         self.query = self._search_entry.get_text().strip() if self._search_entry else ""
         self._rebuild_grid()
         return False
@@ -1080,7 +1099,16 @@ class StoreWindow(Gtk.ApplicationWindow):
             self._paned_ready = True
 
     def _on_delete(self, *_args) -> bool:
+        if self._destroyed:
+            return False
+        self._destroyed = True
         self.runner.cancel()
+        for attribute in ("_operation_poll", "_search_timeout", "_icon_flush_source"):
+            source = getattr(self, attribute, 0)
+            if source:
+                GLib.source_remove(source)
+                setattr(self, attribute, 0)
+        self.icons.shutdown()
         return False
 
     # ------------------------------------------------------------------

@@ -309,6 +309,17 @@ def check_catalogue_load_once() -> None:
         fail("каталог загружен повторно: %r" % calls)
 
 
+def check_icons_shutdown() -> None:
+    """Пул иконок останавливается и повторный shutdown не падает."""
+    from spi_store.gui.icons import IconProvider
+
+    provider = IconProvider(cache_dir=tempfile.mkdtemp(prefix="spi-icons-"))
+    provider.shutdown()
+    if provider._pool is not None:
+        fail("пул иконок не остановлен")
+    provider.shutdown()
+
+
 def check_error_handling() -> None:
     """Ошибочные аргументы дают код возврата и сообщение, но не traceback."""
     binary = os.path.join(STORE_PATH, "spi")
@@ -361,6 +372,7 @@ CHECKS = {
     "ops-queue": check_gui_ops_queue,
     "catalog-dedup": check_catalog_dedup,
     "catalogue-load-once": check_catalogue_load_once,
+    "icons-shutdown": check_icons_shutdown,
     "error-handling": check_error_handling,
 }
 
