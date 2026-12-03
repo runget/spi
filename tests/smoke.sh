@@ -623,6 +623,24 @@ assert_no_file "ярлык distrobox удалён" "/usr/share/applications/spit
 : >"$FAKE_LOG"
 check_rc "fake multi remove apt" 0 env PATH="$FAKE:$PATH" spi remove --apt pkg-one pkg-two
 assert_log_contains "apt-get remove получил оба пакета" "apt-get remove -y -- pkg-one pkg-two"
+
+# K3: remove --spi резолвит имя приложения SPI в имя deb-пакета.
+assert_eq "реестр: good -> spi-test" \
+    "$(awk -F'\t' '$1 == "good" { print $2 }' /var/lib/spi/installed.tsv 2>/dev/null)" "spi-test"
+: >"$FAKE_LOG"
+check_rc "remove --spi резолвит deb-имя" 0 env PATH="$FAKE:$PATH" spi remove --spi good
+assert_log_contains "удаляется spi-test, а не good" "apt-get remove -y -- spi-test"
+
+: >"$FAKE_LOG"
+check_rc "remove --spi не трогает одноимённый APT-пакет" 1 \
+    env PATH="$FAKE:$PATH" SPI_STATE_DIR="$WORK/empty-state" spi remove --spi p7zip
+assert_log_not_contains "apt-get не вызывался для p7zip" "p7zip"
+assert_contains "подсказка указать deb-имя" "spi remove --apt"
+
+: >"$FAKE_LOG"
+check_rc "remove --spi с не-SPI именем" 0 \
+    env PATH="$FAKE:$PATH" SPI_STATE_DIR="$WORK/empty-state" spi remove --spi notinrepo
+assert_log_contains "неизвестное имя удаляется как deb" "apt-get remove -y -- notinrepo"
 check_rc "fake multi remove spi alias" 0 env PATH="$FAKE:$PATH" spi remove --spi pkg-three pkg-four
 assert_log_contains "alias --spi удаляет несколько пакетов" "apt-get remove -y -- pkg-three pkg-four"
 check_rc "fake multi remove deb alias" 0 env PATH="$FAKE:$PATH" spi remove --deb pkg-five pkg-six

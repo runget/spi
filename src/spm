@@ -434,6 +434,43 @@ class SimplePackageManager:
             return None
 
     @staticmethod
+    def _installed_db() -> Path:
+        env = os.environ.get("SPI_STATE_DIR")
+        base = Path(env) if env else Path("/var/lib/spi")
+        return base / "installed.tsv"
+
+    def _record_installed(self, spi_name: str, deb_name: str) -> None:
+        """Запоминает, какой deb-пакет соответствует имени приложения SPI.
+
+        Нужно для remove --spi: имя в списке SPI (chrome, dropbox, p7zip) не
+        совпадает с именем deb-пакета, а удалять одноимённый системный пакет
+        нельзя.
+        """
+        if not spi_name or not deb_name:
+            return
+        db = self._installed_db()
+        entries = {}
+        try:
+            for line in db.read_text(encoding="utf-8").splitlines():
+                if "\t" in line:
+                    key, value = line.split("\t", 1)
+                    if key and value:
+                        entries[key] = value
+        except OSError:
+            pass
+        entries[spi_name] = deb_name
+        try:
+            db.parent.mkdir(parents=True, exist_ok=True)
+            tmp = db.with_name(db.name + ".tmp")
+            tmp.write_text(
+                "".join(f"{key}\t{value}\n" for key, value in sorted(entries.items())),
+                encoding="utf-8",
+            )
+            os.replace(tmp, db)
+        except OSError as exc:
+            print(f"[!] Не удалось записать реестр установленных: {exc}", file=sys.stderr)
+
+    @staticmethod
     def _is_installed(package_name: str) -> bool:
         try:
             result = subprocess.run(
@@ -455,6 +492,7 @@ class SimplePackageManager:
             return 2
 
         candidate = Path(str(target)).expanduser()
+        spi_name = None
         if candidate.is_file():
             filepath = candidate.resolve()
         elif str(target).lower().endswith(".deb"):
@@ -464,6 +502,7 @@ class SimplePackageManager:
             filepath = self.download_package(target, force=force)
             if not filepath:
                 return 1
+            spi_name = str(target)
 
         if not self._is_deb(filepath):
             print(f"[!] Файл {filepath} не является корректным deb-пакетом", file=sys.stderr)
@@ -488,6 +527,10 @@ class SimplePackageManager:
             print(result.stdout.rstrip())
         if result.returncode == 0:
             print("[OK] Пакет успешно установлен.")
+            if spi_name:
+                deb_name = self._deb_package_name(filepath)
+                if deb_name:
+                    self._record_installed(spi_name, deb_name)
             return 0
 
         if result.stderr:
@@ -508,6 +551,8 @@ class SimplePackageManager:
         package_name = self._deb_package_name(filepath)
         if package_name and self._is_installed(package_name):
             print(f"[OK] Пакет {package_name} установлен после исправления зависимостей.")
+            if spi_name:
+                self._record_installed(spi_name, package_name)
             return 0
 
         print("[!] Установка не удалась.", file=sys.stderr)
