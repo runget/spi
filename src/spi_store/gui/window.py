@@ -27,7 +27,7 @@ from ..model import (  # noqa: E402
     SOURCE_LABELS,
     SOURCE_SPI,
 )
-from . import catalogue as extra_catalogue  # noqa: E402
+from . import APP_ID, catalogue as extra_catalogue  # noqa: E402
 from . import commands  # noqa: E402
 from .icons import IconProvider  # noqa: E402
 from .ops import Operation, OperationRunner  # noqa: E402
@@ -67,6 +67,17 @@ class StoreWindow(Gtk.ApplicationWindow):
 
     def __init__(self, application, catalog: Catalog, index, options=None):
         super().__init__(application=application, title="SPI Store")
+        # Wayland берёт app_id из application_id, X11 — из WM_CLASS. Оба
+        # должны совпадать с org.runget.spi.Store, иначе панель задач ищет
+        # ярлык по имени процесса и может показать чужое приложение.
+        self.set_wmclass(APP_ID, "SPI Store")
+        self.set_icon_name(APP_ID)
+        icon_file = "/usr/share/icons/hicolor/scalable/apps/%s.svg" % APP_ID
+        if os.path.exists(icon_file):
+            try:
+                self.set_icon_from_file(icon_file)
+            except GLib.Error:  # noqa: BLE001 — иконка не критична
+                pass
         self.catalog = catalog
         self.index = index
         self.options = options
@@ -115,7 +126,7 @@ class StoreWindow(Gtk.ApplicationWindow):
         self.header = Gtk.HeaderBar()
         self.header.set_show_close_button(True)
         self.header.set_title("SPI Store")
-        self.header.set_subtitle("Магазин приложений")
+        self.header.set_subtitle("Магазин приложений SPI")
         self.set_titlebar(self.header)
 
         button_reload = Gtk.Button()
@@ -907,6 +918,9 @@ class StoreWindow(Gtk.ApplicationWindow):
             "и контейнеры в одном каталоге.\n\n%s" % CHANNEL_LABEL
         )
         dialog.set_logo_icon_name("org.runget.spi.Store")
+        dialog.set_website("https://github.com/runget/spi")
+        dialog.set_website_label("github.com/runget/spi")
+        dialog.set_copyright("SPI, GNU GPL v3.0 или новее")
         dialog.set_license_type(Gtk.License.GPL_3_0)
         dialog.run()
         dialog.destroy()

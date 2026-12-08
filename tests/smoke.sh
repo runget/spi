@@ -329,10 +329,10 @@ check_rc "spi store search" 0 env $STORE_ENV spi store search good --source spi 
 assert_contains "подкоманда search работает" "good"
 check_rc "без дисплея магазин объясняет fallback" 1 env $STORE_ENV spi store
 assert_contains "подсказка про tui" "spi store tui"
-assert_file "desktop-файл магазина установлен" "/usr/share/applications/spi-store.desktop"
+assert_file "desktop-файл магазина установлен" "/usr/share/applications/org.runget.spi.Store.desktop"
 assert_file "иконка приложения установлена" "/usr/share/icons/hicolor/scalable/apps/org.runget.spi.Store.svg"
 if command -v desktop-file-validate >/dev/null 2>&1; then
-    check_rc "desktop-файл валиден" 0 desktop-file-validate /usr/share/applications/spi-store.desktop
+    check_rc "desktop-файл валиден" 0 desktop-file-validate /usr/share/applications/org.runget.spi.Store.desktop
 else
     echo "  skip проверка desktop-файла (нет desktop-file-validate)"
 fi
@@ -912,7 +912,7 @@ assert_no_emoji "нет эмодзи в исходниках и документ
     README.md CHANGELOG.md packages.txt drivers.txt \
     build.sh tests/smoke.sh tests/regressions.py packaging/control packaging/changelog \
     packaging/copyright packaging/spi.1 packaging/rdt.1 packaging/spi-store.1 \
-    packaging/spi-store.desktop
+    packaging/org.runget.spi.Store.desktop
 assert_markers_documented "все маркеры вывода описаны в spi help" \
     src/spi src/spm src/rdt src/store src/spi_store/ui_curses.py \
     src/spi_store/ui_text.py src/spi_store/cli.py src/spi_store/actions.py \

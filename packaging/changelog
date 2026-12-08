@@ -16,6 +16,10 @@ spi (4) unstable; urgency=medium
     и .desktop создаются SPI, если distrobox-export запрещён.
   * Индикатор «установлено» не срабатывает на слово внутри имени чужого
     пакета (исправлено ложное совпадение для коротких имён).
+  * Окно магазина представлено системе как org.runget.spi.Store
+    (app-id и WM-class), ярлык называется org.runget.spi.Store.desktop,
+    значок заменён на собственный (терминал с галочкой) — интерфейс
+    больше не похож на Aurora Store.
 
  -- kirilldual0987 <kirilldual0987@users.noreply.github.com>  Tue, 08 Dec 2026 14:00:00 +0000
 
