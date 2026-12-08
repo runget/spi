@@ -16,7 +16,7 @@ import sys
 import threading
 from typing import List, Optional
 
-from . import PRODUCT, RELEASE, TAGLINE, VERSION
+from . import PRODUCT, TAGLINE, version_label
 from .actions import StoreActions
 from .installed import InstalledIndex
 from .model import App, Catalog, SOURCE_APT, SOURCE_DRIVERS, SOURCE_FLATPAK, SOURCE_SPI
@@ -29,11 +29,11 @@ from .sources import (
 from .util import elide, format_table
 
 DESCRIPTION = """\
-%s %s (%s) — %s.
+%s %s — %s.
 
 Единый каталог приложений из репозитория SPI, APT, Flatpak и наборов
 драйверов с установкой и удалением прямо из терминала.
-""" % (PRODUCT, VERSION, RELEASE, TAGLINE)
+""" % (PRODUCT, version_label(), TAGLINE)
 
 EPILOG = """\
 Подкоманды:
@@ -79,7 +79,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="вывести каталог в формате JSON")
     parser.add_argument("--category", default="", help="фильтр по категории")
     parser.add_argument("--source", default="all",
-                        choices=("all", "spi", "apt", "flatpak", "drivers"),
+                        choices=("all", "spi", "apt", "flatpak", "drivers",
+                                 "yum", "aur", "archive"),
                         help="источник пакетов")
     parser.add_argument("--search", default="", help="поисковый запрос")
     parser.add_argument("--installed", action="store_true",
@@ -93,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-flatpak", action="store_true", help="не загружать каталог Flatpak")
     parser.add_argument("query", nargs="?", default="",
                         help="поисковый запрос (подкоманда search)")
-    parser.add_argument("--version", action="version", version="%s %s (%s)" % (PRODUCT, VERSION, RELEASE))
+    parser.add_argument("--version", action="version", version="%s %s" % (PRODUCT, version_label()))
     return parser
 
 
@@ -117,6 +118,13 @@ class CatalogueLoader:
     def load_fast(self) -> None:
         self.catalog.extend(load_spi_packages())
         self.catalog.extend(load_drivers())
+        # Приложения из /opt: чтение каталога дешёвое, грузим вместе с быстрыми.
+        try:
+            from .gui.catalogue import list_archive_apps
+
+            self.catalog.extend(list_archive_apps())
+        except Exception:  # noqa: BLE001 — /opt может быть пуст
+            pass
         self.index.refresh()
         self.mark_installed()
 
@@ -184,6 +192,17 @@ class CatalogueLoader:
         self.catalog.extend(pending)
         self.mark_installed()
         return True
+
+
+def load_requested_container(catalog: Catalog, source: str) -> None:
+    """Догружает пакеты контейнера для `spi store list --source yum|aur`."""
+    try:
+        from .gui.catalogue import list_container_packages
+
+        catalog.remove_source(source)
+        catalog.extend(list_container_packages(source))
+    except Exception as exc:  # noqa: BLE001 — контейнер может быть не создан
+        sys.stderr.write("[i] Контейнер %s недоступен: %s\n" % (source, exc))
 
 
 def print_catalog(catalog: Catalog, options) -> int:
@@ -381,6 +400,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if command in ("list", "json", "search"):
         loader.load_all()
+        # Пакеты контейнера не входят в общий каталог: dnf и pacman отвечают
+        # долго. Загружаем их только когда источник запрошен явно.
+        if getattr(args, "source", "all") in ("yum", "aur"):
+            load_requested_container(loader.catalog, args.source)
         return print_catalog(loader.catalog, args)
 
     if command == "tui":

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SPM - Simple Package Manager for SPI.
 
-Version 4.3.0. Reads the SPI package list, downloads .deb files and installs
+Version v4. Reads the SPI package list, downloads .deb files and installs
 them with apt-get. Part of SPI (GPL-3.0-or-later).
 """
 
@@ -31,7 +31,7 @@ except ImportError:
     sys.exit(1)
 
 
-VERSION = "4.3.0"
+VERSION = "v4"
 DEFAULT_REPO_URL = "https://github.com/Kolyadual/spi/releases/download/spi/packages.txt"
 MAX_REPO_BYTES = 5 * 1024 * 1024
 MAX_DEB_BYTES = 2 * 1024 * 1024 * 1024
@@ -568,8 +568,10 @@ class SimplePackageManager:
         env = os.environ.copy()
         env["DEBIAN_FRONTEND"] = "noninteractive"
 
+        # --allow-downgrades: установка конкретного файла должна выполняться
+        # даже если версия ниже установленной (переход 4.3.0 -> v4).
         result = subprocess.run(
-            ["apt-get", "install", "-y", str(filepath)],
+            ["apt-get", "install", "-y", "--allow-downgrades", str(filepath)],
             capture_output=True,
             text=True,
             env=env,
@@ -755,6 +757,16 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except BrokenPipeError:
+        # `spi list | head` закрывает поток раньше: это нормальный конец
+        # вывода, а не ошибка. Глушим stdout, чтобы Python не печатал
+        # «Exception ignored» при завершении.
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except OSError:
+            pass
+        sys.exit(0)
     except KeyboardInterrupt:
         print("\nПрервано.", file=sys.stderr)
         sys.exit(130)

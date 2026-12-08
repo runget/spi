@@ -15,7 +15,7 @@ from .. import PRODUCT, RELEASE, TAGLINE, VERSION
 CHANNEL_LABEL = "v4"
 
 #: Короткая метка для интерфейса.
-SHORT_LABEL = "V4.3.0"
+SHORT_LABEL = "V4"
 
 APP_ID = "org.runget.spi.Store"
 

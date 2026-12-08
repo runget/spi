@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPI - System Package Installer
-# Version 4.3.0 (fork of SPI 2.0 by Kolyadual)
+# Version v4 (fork of SPI 2.0 by Kolyadual)
 # License: GPL-3.0-or-later
 
 set -o pipefail
 
-VERSION="4.3.0"
+VERSION="v4"
 SPI_LIBDIR="${SPI_LIBDIR:-/usr/share/spi}"
 SPM="${SPI_LIBDIR}/spm"
 RDT="${SPI_LIBDIR}/rdt"
@@ -218,10 +218,120 @@ ensure_container() {
         info "Настраиваю yay в $name (это может занять несколько минут)..."
         as_user distrobox enter "$name" -- sudo pacman -Sy --noconfirm --needed base-devel git \
             || die "не удалось установить base-devel и git в $name"
-        as_user distrobox enter "$name" -- bash -lc \
-            'command -v yay >/dev/null 2>&1 || { rm -rf /tmp/yay-build; git clone --depth=1 https://aur.archlinux.org/yay.git /tmp/yay-build && cd /tmp/yay-build && makepkg -si --noconfirm; }' \
-            || die "не удалось собрать yay в $name"
+        # makepkg отказывается работать от root. Заводим в контейнере
+        # пользователя builder с sudo без пароля: от него собирается yay,
+        # и от него же идут AUR-операции, когда SPI запущен от root.
+        as_user distrobox enter "$name" -- bash -lc '
+            id -u builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder
+            printf "%s\n" "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/90-builder
+            chmod 440 /etc/sudoers.d/90-builder
+            if ! command -v yay >/dev/null 2>&1; then
+                rm -rf /tmp/yay-build
+                git clone --depth=1 https://aur.archlinux.org/yay.git /tmp/yay-build
+                chown -R builder:builder /tmp/yay-build
+                su - builder -c "cd /tmp/yay-build && makepkg -si --noconfirm"
+            fi
+        ' || die "не удалось собрать yay в $name"
     fi
+}
+
+# yay и makepkg запрещено запускать от root. Если SPI запущен от root без
+# sudo-пользователя, AUR-операции идут от builder внутри контейнера.
+container_yay() {
+    local -a args=("$@")
+    local cmd="yay" arg
+    if [ "$(id -u)" -eq 0 ] && [ -z "$SPI_RUN_USER" ]; then
+        for arg in "${args[@]}"; do
+            # %q экранирует только то, что нужно: в логе и в тестах
+            # команда остаётся читаемой (yay -S --needed pkg).
+            cmd+=" $(printf '%q' "$arg")"
+        done
+        as_user distrobox enter spi-arch -- su - builder -c "$cmd"
+        return
+    fi
+    as_user distrobox enter spi-arch -- yay "${args[@]}"
+}
+
+container_alias() {
+    case "${1:-}" in
+        yum|dnf|fedora|spi-yum) printf 'spi-yum\n' ;;
+        arch|aur|pacman|spi-arch) printf 'spi-arch\n' ;;
+        *) return 1 ;;
+    esac
+}
+
+container_label() {
+    case "$1" in
+        spi-yum)  printf 'Fedora\n' ;;
+        spi-arch) printf 'Arch\n' ;;
+        *)        printf '%s\n' "$1" ;;
+    esac
+}
+
+container_packages_count() {
+    case "$1" in
+        spi-yum)  as_user distrobox enter "$1" -- rpm -qa 2>/dev/null | wc -l ;;
+        spi-arch) as_user distrobox enter "$1" -- pacman -Qq 2>/dev/null | wc -l ;;
+        *)        printf '0\n' ;;
+    esac
+}
+
+container_list() {
+    local name label count
+    if ! have distrobox; then
+        info "distrobox не установлен: контейнеры Fedora и Arch недоступны"
+        printf '%s\n' "Установить: sudo apt-get install -y distrobox podman"
+        return 0
+    fi
+    info "Контейнеры SPI:"
+    for name in spi-yum spi-arch; do
+        label="$(container_label "$name")"
+        if container_exists "$name"; then
+            count="$(container_packages_count "$name" | tr -d '[:space:]')"
+            printf '  %-8s %-7s работает, пакетов: %s\n' "$name" "$label" "${count:-?}"
+        else
+            printf '  %-8s %-7s не создан\n' "$name" "$label"
+        fi
+    done
+    printf '%s\n' "Создать: sudo spi container create yum|arch"
+    printf '%s\n' "Удалить: sudo spi container remove yum|arch"
+    printf '%s\n' "Обновить: sudo spi container update yum|arch"
+}
+
+container_create() {
+    local name
+    name="$(container_alias "${1:-}")" || usage_die "укажите контейнер: yum (Fedora) или arch (Arch)"
+    ensure_container "$name"
+    success "[OK] Контейнер $name готов."
+}
+
+container_remove() {
+    local name
+    name="$(container_alias "${1:-}")" || usage_die "укажите контейнер: yum (Fedora) или arch (Arch)"
+    if ! have distrobox || ! container_exists "$name"; then
+        warn "контейнер $name не найден"
+        return 0
+    fi
+    info "Удаляю контейнер $name..."
+    as_user distrobox rm --force "$name" || die "не удалось удалить контейнер $name"
+    success "[OK] Контейнер $name удалён."
+}
+
+container_update() {
+    local name
+    name="$(container_alias "${1:-}")" || usage_die "укажите контейнер: yum (Fedora) или arch (Arch)"
+    if ! have distrobox || ! container_exists "$name"; then
+        die "контейнер $name не создан: sudo spi container create ${1:-yum}"
+    fi
+    info "[Обновление] $name..."
+    if [ "$name" = "spi-yum" ]; then
+        as_user distrobox enter "$name" -- sudo dnf update -y \
+            || die "не удалось обновить $name"
+    else
+        as_user distrobox enter "$name" -- sudo pacman -Syu --noconfirm \
+            || die "не удалось обновить $name"
+    fi
+    success "[OK] Контейнер $name обновлён."
 }
 
 # Файлы, которые пакет установил в контейнере. Нужны, чтобы экспортировать
@@ -240,6 +350,67 @@ container_package_files() {
             return 1
             ;;
     esac
+}
+
+# distrobox-export отказывается работать от root. Если SPI запущен прямо от
+# root (без sudo и SUDO_USER), контейнер принадлежит root, и экспорт в
+# пользовательский профиль невозможен. Тогда создаём системную обёртку и
+# ярлык сами: они запускают программу через distrobox enter.
+root_export_app() {
+    local container="$1" app="$2" files entry bin="" desktop="" name dname
+    files="$(container_package_files "$container" "$app" || true)"
+
+    while IFS= read -r entry; do
+        case "$entry" in
+            /usr/bin/*|/usr/local/bin/*)
+                # pacman -Qlq перечисляет и сам каталог /usr/bin/.
+                [ "${entry%/}" = "$entry" ] || continue
+                bin="$entry"; break ;;
+        esac
+    done <<<"$files"
+    [ -n "$bin" ] || return 1
+
+    while IFS= read -r entry; do
+        case "$entry" in
+            /usr/share/applications/*.desktop|/usr/local/share/applications/*.desktop)
+                desktop="$entry"; break ;;
+        esac
+    done <<<"$files"
+
+    name="$app"
+    if [ -z "$name" ]; then
+        name="$(basename -- "$bin")"
+    fi
+    mkdir -p /usr/local/bin
+    cat > "/usr/local/bin/$name" <<EOF
+#!/bin/sh
+# Обёртка SPI: программа установлена в контейнер $container.
+exec distrobox enter $container -- $bin "\$@"
+EOF
+    chmod 0755 "/usr/local/bin/$name"
+
+    if [ -n "$desktop" ]; then
+        mkdir -p /usr/share/applications
+        dname="$name.desktop"
+        local content=""
+        content="$(as_user distrobox enter "$container" -- cat "$desktop" 2>/dev/null || true)"
+        if [ -n "$content" ]; then
+            printf '%s\n' "$content" | awk -v exec="/usr/local/bin/$name" '
+                /^Exec=/ { print "Exec=" exec " %U"; next }
+                { print }
+            ' > "/usr/share/applications/$dname"
+            if ! grep -q '^Exec=' "/usr/share/applications/$dname"; then
+                printf 'Exec=/usr/local/bin/%s %%U\n' "$name" >>"/usr/share/applications/$dname"
+            fi
+            # Маркер: remove_exported удаляет только созданные SPI ярлыки.
+            printf 'X-SPI-Container=%s\n' "$container" >>"/usr/share/applications/$dname"
+            chmod 0644 "/usr/share/applications/$dname"
+        fi
+    fi
+
+    have update-desktop-database && update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+    info "Создана системная команда /usr/local/bin/$name"
+    return 0
 }
 
 export_app() {
@@ -284,6 +455,12 @@ export_app() {
     if as_user distrobox enter "$container" -- distrobox-export --app "$app" >/dev/null 2>&1; then
         return 0
     fi
+
+    # Корень без SUDO_USER: контейнер root-овый, distrobox-export запрещён.
+    if [ "$(id -u)" -eq 0 ] && [ -z "$SPI_RUN_USER" ]; then
+        root_export_app "$container" "$app" && return 0
+    fi
+
     warn "не удалось автоматически экспортировать $app (пакет установлен, ярлык может отсутствовать)"
     return 1
 }
@@ -340,7 +517,7 @@ install_aur() {
     ensure_distrobox
     ensure_container spi-arch
     info "[AUR] Установка $pkg..."
-    as_user distrobox enter spi-arch -- yay -S --needed --noconfirm "$pkg" \
+    container_yay -S --needed --noconfirm "$pkg" \
         || die "yay не смог установить $pkg"
     export_app spi-arch "$pkg" || true
 }
@@ -627,7 +804,7 @@ is_distrobox_export() {
         esac
         return 1
     fi
-    grep -Eq 'distrobox[[:space:]]+enter|/usr/bin/distrobox|distrobox-export' "$file" 2>/dev/null
+    grep -Eq 'distrobox[[:space:]]+enter|/usr/bin/distrobox|distrobox-export|X-SPI-Container=' "$file" 2>/dev/null
 }
 
 remove_exported() {
@@ -828,7 +1005,7 @@ remove_single_package() {
             ensure_distrobox
             container_exists spi-arch || die "контейнер spi-arch не создан"
             info "[AUR] Удаление $target..."
-            as_user distrobox enter spi-arch -- yay -R --noconfirm "$target" \
+            container_yay -R --noconfirm "$target" \
                 || die "yay не смог удалить $target"
             remove_exported "$target"
             ;;
@@ -1163,6 +1340,14 @@ show_help() {
     printf '%s\n' "  sudo spi repo-update [URL]            Обновить список пакетов SPI"
     printf '%s\n' "  spi drivers-list                      Список доступных драйверов"
     printf '\n'
+    printf '%b\n' "${YELLOW}Контейнеры Fedora и Arch:${NC}"
+    printf '%s\n' "  spi container list                    Состояние контейнеров spi-yum и spi-arch"
+    printf '%s\n' "  spi container create yum|arch         Создать контейнер Fedora или Arch"
+    printf '%s\n' "  spi container update yum|arch         Обновить пакеты в контейнере"
+    printf '%s\n' "  spi container remove yum|arch         Удалить контейнер"
+    printf '%s\n' "       spi install --yum <пакет>        Установить пакет в Fedora-контейнер"
+    printf '%s\n' "       spi install --aur <пакет>        Установить пакет из AUR в Arch-контейнер"
+    printf '\n'
     printf '%b\n' "${YELLOW}Магазин приложений:${NC}"
     printf '%s\n' "  spi store                           Графический магазин приложений (GTK)"
     printf '%s\n' "  spi store tui                       Терминальный магазин приложений"
@@ -1291,6 +1476,16 @@ main() {
             ;;
         drivers-list)
             drivers_list
+            ;;
+        container|containers)
+            case "${1:-}" in
+                ''|list|status) container_list ;;
+                create)         container_create "${2:-}" ;;
+                remove|rm|delete) container_remove "${2:-}" ;;
+                update|upgrade) container_update "${2:-}" ;;
+                help|--help|-h) show_help ;;
+                *) usage_die "неизвестная операция: '$1' (spi container list|create|remove|update)" ;;
+            esac
             ;;
         store|tui|shop)
             [ -f "$STORE" ] || die "магазин приложений не найден: $STORE"

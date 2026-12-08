@@ -5,7 +5,7 @@
 Устанавливается в /usr/share/spi/store, доступен как /usr/bin/spi-store
 и как подкоманда `spi store`.
 
-Version 4.3.0. Часть SPI, GPL-3.0-or-later.
+Version v4. Часть SPI, GPL-3.0-or-later.
 """
 
 import os

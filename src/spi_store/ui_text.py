@@ -13,9 +13,18 @@ import subprocess
 import sys
 from typing import List, Optional, Sequence
 
-from . import PRODUCT, RELEASE, TAGLINE, VERSION
+from . import PRODUCT, TAGLINE, VERSION, version_label
 from .actions import StoreActions, Task
-from .model import App, Catalog, CATEGORY_ALL, SOURCE_SPI, category_label
+from .model import (
+    App,
+    Catalog,
+    CATEGORY_ALL,
+    SOURCE_ARCHIVE,
+    SOURCE_AUR,
+    SOURCE_SPI,
+    SOURCE_YUM,
+    category_label,
+)
 from .util import elide, format_table, human_size
 
 WIDTH = 100
@@ -50,7 +59,7 @@ class TextUI:
         self.line(char * WIDTH)
 
     def header(self) -> None:
-        self.line("%s %s (%s) — %s" % (PRODUCT, VERSION, RELEASE, TAGLINE))
+        self.line("%s %s — %s" % (PRODUCT, version_label(), TAGLINE))
         stats = self.catalog.stats()
         self.line("Приложений: %d | SPI: %d | APT: %d | Flatpak: %d | Драйверы: %d | Установлено: %d" % (
             stats.get("total", 0),
@@ -60,6 +69,9 @@ class TextUI:
             stats.get("drivers", 0),
             stats.get("installed", 0),
         ))
+        containers = (len(self.catalog.by_source(SOURCE_YUM)), len(self.catalog.by_source(SOURCE_AUR)))
+        if any(containers):
+            self.line("Контейнеры: Fedora %d | Arch %d" % containers)
         self.rule("=")
 
     def set_message(self, text: str, kind: str = "info") -> None:
@@ -110,7 +122,9 @@ class TextUI:
 
     def source_label(self) -> str:
         labels = {"all": "все источники", "spi": "SPI-репозиторий", "apt": "APT",
-                  "flatpak": "Flatpak", "drivers": "драйверы"}
+                  "flatpak": "Flatpak", "drivers": "драйверы",
+                  "yum": "Fedora (контейнер)", "aur": "Arch (контейнер)",
+                  "archive": "архивы /opt"}
         return labels.get(self.source, self.source)
 
     # ------------------------------------------------------------------
@@ -131,9 +145,11 @@ class TextUI:
         self.line("  3) Установленные приложения")
         self.line("  4) Обновления приложений и системы")
         self.line("  5) Установка: файл или другой дистрибутив")
-        self.line("  6) Список пакетов и кэш")
-        self.line("  7) Настройки")
-        self.line("  8) Справка")
+        self.line("  6) Контейнеры Fedora и Arch")
+        self.line("  7) Список пакетов и кэш")
+        self.line("  8) Драйверы и диагностика")
+        self.line("  9) Настройки")
+        self.line(" 10) Справка")
         self.line("  0) Выход")
         choice = self.ask_int("Выберите пункт: ", 0)
         if choice is None:
@@ -152,10 +168,14 @@ class TextUI:
         elif choice == 5:
             self.install_menu()
         elif choice == 6:
-            self.maintenance_menu()
+            self.containers_menu()
         elif choice == 7:
-            self.show_settings()
+            self.maintenance_menu()
         elif choice == 8:
+            self.diagnostics_menu()
+        elif choice == 9:
+            self.show_settings()
+        elif choice == 10:
             self.show_help()
         elif choice == 0:
             self.running = False
@@ -228,6 +248,139 @@ class TextUI:
                 )
                 return
             return
+
+    # ------------------------------------------------------------------
+    # Контейнеры Fedora и Arch
+    # ------------------------------------------------------------------
+
+    def load_container_source(self, kind: str, force: bool = False) -> None:
+        """Догружает пакеты контейнера в каталог (dnf/pacman отвечают долго)."""
+        label = self.actions.container_label(kind)
+        try:
+            from .gui.catalogue import (
+                container_running,
+                invalidate_container_cache,
+                list_container_packages,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.set_message("[!] Контейнеры недоступны: %s" % exc, "err")
+            return
+        name = "spi-yum" if kind == "yum" else "spi-arch"
+        if not container_running(name):
+            self.set_message(
+                "[i] Контейнер %s не создан — пункт 6 главного меню" % label
+            )
+            return
+        self.set_message("[..] Загружаю пакеты %s…" % label)
+        if force:
+            invalidate_container_cache(kind)
+        apps = list_container_packages(kind)
+        self.catalog.remove_source(kind)
+        self.catalog.extend(apps)
+        self.set_message("[OK] Пакетов %s: %d" % (label, len(apps)))
+
+    def load_archive_source(self) -> None:
+        from .gui.catalogue import list_archive_apps
+
+        self.catalog.remove_source(SOURCE_ARCHIVE)
+        self.catalog.extend(list_archive_apps())
+
+    def choose_container(self, prompt: str = "Контейнер (1 — Fedora, 2 — Arch, 0 — назад): "):
+        answer = self.ask(prompt)
+        if answer is None:
+            return None
+        return {"1": "yum", "2": "aur"}.get(answer.strip())
+
+    def containers_menu(self) -> None:
+        while True:
+            self.line("")
+            self.line("Контейнеры Fedora и Arch:")
+            self.line("  1) Состояние контейнеров")
+            self.line("  2) Создать Fedora (spi-yum)")
+            self.line("  3) Создать Arch (spi-arch)")
+            self.line("  4) Обновить пакеты в контейнере")
+            self.line("  5) Удалить контейнер")
+            self.line("  6) Установить пакет в контейнер")
+            self.line("  7) Удалить пакет из контейнера")
+            self.line("  8) Показать установленные пакеты")
+            self.line("  9) Перечитать каталог контейнера")
+            self.line("  0) Назад")
+            choice = self.ask_int("Выберите пункт: ", 0)
+            if choice is None or choice == 0:
+                return
+            if choice == 1:
+                self.line("")
+                self.line(self.actions.container_status())
+                continue
+            if choice in (2, 3):
+                kind = "yum" if choice == 2 else "aur"
+                self.run_task(
+                    self.actions.container_create(kind),
+                    "Создание контейнера %s" % self.actions.container_label(kind),
+                )
+                continue
+            kind = self.choose_container()
+            if kind is None:
+                continue
+            if choice == 4:
+                self.run_task(
+                    self.actions.container_update(kind),
+                    "Обновление контейнера %s" % self.actions.container_label(kind),
+                )
+            elif choice == 5:
+                if self.confirm("Удалить контейнер %s?" % self.actions.container_label(kind)):
+                    code = self.run_task(
+                        self.actions.container_remove(kind),
+                        "Удаление контейнера %s" % self.actions.container_label(kind),
+                    )
+                    if code == 0:
+                        self.catalog.remove_source(kind)
+            elif choice == 6:
+                package = self.ask("Имя пакета для %s: " % self.actions.container_label(kind))
+                if package and package.strip():
+                    self.run_task(
+                        self.actions.install_in_container(kind, package.strip()),
+                        "Установка %s в %s" % (package.strip(), self.actions.container_label(kind)),
+                    )
+            elif choice == 7:
+                package = self.ask("Имя пакета для удаления из %s: " % self.actions.container_label(kind))
+                if package and package.strip() and self.confirm("Удалить %s?" % package.strip()):
+                    self.run_task(
+                        self.actions.remove_container_package(kind, package.strip()),
+                        "Удаление %s из %s" % (package.strip(), self.actions.container_label(kind)),
+                    )
+            elif choice == 8:
+                self.line("")
+                self.line(self.actions.container_packages(kind))
+            elif choice == 9:
+                self.load_container_source(kind, force=True)
+
+    def diagnostics_menu(self) -> None:
+        while True:
+            self.line("")
+            self.line("Драйверы и диагностика:")
+            self.line("  1) Список доступных драйверов")
+            self.line("  2) Диагностика системы (doctor)")
+            self.line("  3) Загруженные файлы")
+            self.line("  4) Очистить кэш загрузок")
+            self.line("  5) Версия")
+            self.line("  0) Назад")
+            choice = self.ask_int("Выберите пункт: ", 0)
+            if choice is None or choice == 0:
+                return
+            if choice == 1:
+                self.line("")
+                self.line(self.actions.drivers_text())
+            elif choice == 2:
+                self.line("")
+                self.line(self.actions.doctor_text())
+            elif choice == 3:
+                self.show_downloads()
+            elif choice == 4:
+                self.run_task(self.actions.cleanup_cache(), "Очистка кэша")
+            elif choice == 5:
+                self.line("")
+                self.line("SPI %s — %s" % (VERSION, TAGLINE))
 
     def maintenance_menu(self) -> None:
         """Обновление списка пакетов, кэш и загруженные файлы."""
@@ -359,6 +512,11 @@ class TextUI:
             counts.get("total", 0), counts.get("spi", 0), counts.get("apt", 0),
             counts.get("flatpak", 0), counts.get("drivers", 0),
         ))
+        self.line("             6) Fedora (%d)  7) Arch (%d)  8) архивы (%d)" % (
+            len(self.catalog.by_source(SOURCE_YUM)),
+            len(self.catalog.by_source(SOURCE_AUR)),
+            len(self.catalog.by_source(SOURCE_ARCHIVE)),
+        ))
         categories = self.catalog.categories(self.source, self.only_installed)
         if categories:
             self.line("  Категории: " + ", ".join(category_label(item) for item in categories[:24]))
@@ -367,8 +525,16 @@ class TextUI:
         answer = self.ask("Источник (1-5): ")
         if answer is None:
             return
-        mapping = {"1": "all", "2": "spi", "3": "apt", "4": "flatpak", "5": "drivers"}
-        self.source = mapping.get(answer, self.source)
+        mapping = {"1": "all", "2": "spi", "3": "apt", "4": "flatpak", "5": "drivers",
+                   "6": "yum", "7": "aur", "8": "archive"}
+        source = mapping.get(answer)
+        if source is None:
+            return
+        if source in (SOURCE_YUM, SOURCE_AUR):
+            self.load_container_source(source)
+        elif source == SOURCE_ARCHIVE:
+            self.load_archive_source()
+        self.source = source
         self.category = CATEGORY_ALL
 
     def app_menu(self, app: App) -> None:
@@ -508,7 +674,8 @@ class TextUI:
         ):
             self.line("  %-12s %s" % (key, description))
         self.line("")
-        self.line("Текстовый режим: обновления, установка из файла и из Fedora/Arch,")
+        self.line("Текстовый режим: каталог, обновления, установка из файла и из")
+        self.line("Fedora/Arch, создание и удаление контейнеров, драйверы, диагностика,")
         self.line("настройка адреса списка пакетов и обслуживание кэша — через меню.")
         self.rule()
 

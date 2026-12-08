@@ -1,4 +1,4 @@
-.TH SPI-STORE 1 "2026-11-30" "SPI 4.3.0" "User Commands"
+.TH SPI-STORE 1 "2026-11-30" "SPI v4" "User Commands"
 .SH NAME
 spi-store \- terminal application store for SPI
 .SH SYNOPSIS
@@ -13,7 +13,8 @@ spi-store \- terminal application store for SPI
 .SH DESCRIPTION
 .B SPI Store
 is an application store.  It builds one catalogue from the SPI package
-repository, APT, Flatpak and the driver bundles and lets you install,
+repository, APT, Flatpak, the driver bundles, the Fedora and Arch
+containers and applications installed in /opt, and lets you install,
 update, download and remove applications.
 .PP
 The store has two interfaces:
@@ -68,7 +69,7 @@ are accepted.
 .TP
 .BI \-\-source " SOURCE"
 Limit the catalogue to one source:
-.BR spi ", " apt ", " flatpak " or " drivers .
+.BR spi ", " apt ", " flatpak ", " drivers ", " yum ", " aur " or " archive .
 .TP
 .BI \-\-search " QUERY"
 Search by name, developer, description or category.
@@ -124,7 +125,23 @@ Show only installed applications.
 Update the SPI package list.
 .TP
 .B U
-Update the system (APT and Flatpak).
+Update the system (APT, Flatpak and containers).
+.TP
+.B C
+Manage the Fedora and Arch containers: create, update, remove, or list their
+packages.
+.TP
+.B N
+Install a package by name into a Fedora or Arch container.
+.TP
+.B D
+Show the available driver bundles.
+.TP
+.B T
+Run the system diagnostics (\fBspi doctor\fR).
+.TP
+.B M
+Show downloaded files and clean the download cache.
 .TP
 .B c
 Clean the download cache.

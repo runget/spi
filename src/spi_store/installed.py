@@ -12,7 +12,16 @@ import json
 import os
 from typing import Dict, List, Optional
 
-from .model import App, SOURCE_APT, SOURCE_DRIVERS, SOURCE_FLATPAK, SOURCE_SPI
+from .model import (
+    App,
+    SOURCE_APT,
+    SOURCE_ARCHIVE,
+    SOURCE_AUR,
+    SOURCE_DRIVERS,
+    SOURCE_FLATPAK,
+    SOURCE_SPI,
+    SOURCE_YUM,
+)
 from .sources import flatpak_available, flatpak_installed_ids
 from .util import has_command, norm_key, run_capture
 
@@ -200,7 +209,26 @@ class InstalledIndex:
             if self.candidates_for(app):
                 return True
             return bool(self.heuristic_candidates(app)) or self.binary_present(app)
+        if app.source == SOURCE_ARCHIVE:
+            # Архив ставится в /opt/<имя>; это и есть признак установки.
+            return os.path.isdir(os.path.join("/opt", app.identifier))
+        if app.source in (SOURCE_YUM, SOURCE_AUR):
+            # Состояние контейнерных пакетов знает каталог (rpm/pacman);
+            # не перетираем его отметкой из dpkg.
+            return app.installed
         return False
+
+    @staticmethod
+    def looks_like_library(name: str) -> bool:
+        """Пакет-библиотека или плагин, а не приложение с таким же словом."""
+        lowered = name.lower()
+        if lowered.startswith("lib"):
+            return True
+        return any(
+            marker in lowered
+            for marker in (".so", "plugins", "plugin-", "-plugin", "-dev",
+                           "-doc", "-data", "-common", "-dbg", "-fonts", "-locale")
+        )
 
     def heuristic_candidates(self, app: App) -> List[str]:
         """Пакеты, похожие на приложение по имени.
@@ -209,7 +237,11 @@ class InstalledIndex:
         нельзя: при установленном chrome-gnome-shell приложение SPI chrome
         выглядело установленным, и кнопка «Удалить» сносила чужой пакет.
         """
-        installed = [name for name, status in self.dpkg.items() if status == "ii"]
+        installed = [
+            name
+            for name, status in self.dpkg.items()
+            if status == "ii" and not self.looks_like_library(name)
+        ]
         if not installed:
             return []
 
@@ -220,6 +252,12 @@ class InstalledIndex:
         exact = [name for name in installed if norm_key(name) == wanted]
         if exact:
             return sorted(exact)
+
+        # Короткие имена («good», «code») слишком часто совпадают со словом
+        # внутри чужого пакета. Точное совпадение выше уже проверено, а для
+        # частичного совпадения требуем имя не короче пяти символов.
+        if len(wanted) < 5:
+            return []
 
         needle = words_of(app.name)
         matched = [name for name in installed if contains_words(words_of(name), needle)]

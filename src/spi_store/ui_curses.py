@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import curses
 import locale
+import os
 import subprocess
 import sys
 import threading
@@ -17,7 +18,7 @@ import time
 from collections import deque
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from . import PRODUCT, RELEASE, TAGLINE, VERSION
+from . import PRODUCT, VERSION, version_label
 from .actions import StoreActions, Task
 from .model import (
     App,
@@ -25,11 +26,14 @@ from .model import (
     CATEGORY_ALL,
     category_label,
     SOURCE_APT,
+    SOURCE_ARCHIVE,
+    SOURCE_AUR,
     SOURCE_DRIVERS,
     SOURCE_FLATPAK,
     SOURCE_SPI,
+    SOURCE_YUM,
 )
-from .util import elide, pad
+from .util import elide, human_size, pad
 
 MIN_WIDTH = 64
 MIN_HEIGHT = 18
@@ -63,6 +67,11 @@ HELP_LINES = [
     ("f", "показывать только установленные"),
     ("u", "обновить список пакетов репозитория"),
     ("U", "обновить всё: APT, Flatpak, контейнеры"),
+    ("C", "контейнеры Fedora и Arch: создать, обновить, удалить"),
+    ("N", "установить пакет в контейнер по имени"),
+    ("D", "список драйверов"),
+    ("T", "диагностика системы"),
+    ("M", "загруженные файлы и очистка кэша"),
     ("c", "очистить кэш загрузок"),
     ("R", "перечитать каталог"),
     ("l", "показать журнал операций"),
@@ -168,6 +177,20 @@ class CursesUI:
         self.update_apps: Optional[List[App]] = None
         self.updates_loading = False
         self.updates_ready = False
+        #: Пакеты контейнеров: dnf/pacman отвечают долго, грузим в фоне.
+        self.container_loaded: Dict[str, bool] = {"yum": False, "aur": False}
+        self.container_loading: set = set()
+        self.container_pending: Dict[str, List[App]] = {}
+        self.container_ready: List[str] = []
+        self.container_kind = "yum"
+        self.archive_loaded = False
+        #: Кэш состояния контейнеров, чтобы не звать distrobox на каждый кадр.
+        self.container_state: Dict[str, bool] = {}
+        self.container_state_time = 0.0
+        #: Действия диалогов «Контейнеры» и «Обслуживание».
+        self.pending_actions: List[Tuple[str, Optional[str]]] = []
+        #: Контейнер, который меняет текущая задача (для перечитывания списка).
+        self.container_task_kind: Optional[str] = None
 
     # ------------------------------------------------------------------
     # Запуск
@@ -203,6 +226,7 @@ class CursesUI:
     def _main(self, stdscr) -> int:
         self.stdscr = stdscr
         self._setup()
+        self.load_archive_apps()
         self.rebuild_sidebar()
         self.refresh_view(reset=True)
         while self.running:
@@ -231,6 +255,20 @@ class CursesUI:
                     self.set_message("[OK] Обновлений нет", "ok")
             else:
                 self.set_message("[i] Проверка обновлений завершена")
+        if self.container_ready:
+            finished = self.container_ready
+            self.container_ready = []
+            for kind in finished:
+                apps = self.container_pending.pop(kind, [])
+                self.catalog.remove_source(kind)
+                self.catalog.extend(apps)
+                self.container_loaded[kind] = True
+                self.container_loading.discard(kind)
+                if self.source == kind:
+                    self.set_message("[OK] Пакеты %s: %d" % (
+                        self.actions.container_label(kind), len(apps)))
+            self.invalidate()
+            self.rebuild_sidebar()
         loader = self.loader
         if loader is None:
             return
@@ -311,6 +349,9 @@ class CursesUI:
             SidebarEntry("APT", "source", SOURCE_APT),
             SidebarEntry("Flatpak", "source", SOURCE_FLATPAK),
             SidebarEntry("Драйверы", "source", SOURCE_DRIVERS),
+            SidebarEntry(self.container_entry_label("Fedora", SOURCE_YUM, "spi-yum"), "source", SOURCE_YUM),
+            SidebarEntry(self.container_entry_label("Arch", SOURCE_AUR, "spi-arch"), "source", SOURCE_AUR),
+            SidebarEntry(self.archive_entry_label(), "source", SOURCE_ARCHIVE),
         ]
         categories = self.catalog.categories(self.source, self.only_installed)
         if categories:
@@ -321,6 +362,92 @@ class CursesUI:
         self.sidebar = entries
         if self.side_index >= len(self.sidebar):
             self.side_index = 0
+
+    # ------------------------------------------------------------------
+    # Контейнеры и архивы
+    # ------------------------------------------------------------------
+
+    def container_available(self, kind: str) -> bool:
+        now = time.time()
+        if now - self.container_state_time > 15:
+            try:
+                from .gui.catalogue import container_running
+
+                self.container_state = {
+                    "yum": container_running("spi-yum"),
+                    "aur": container_running("spi-arch"),
+                }
+            except Exception:  # noqa: BLE001 — distrobox может отсутствовать
+                self.container_state = {"yum": False, "aur": False}
+            self.container_state_time = now
+        return bool(self.container_state.get(kind))
+
+    def container_entry_label(self, label: str, kind: str, name: str) -> str:
+        if not self.container_available(kind):
+            return "%s — нет" % label
+        if kind in self.container_loading:
+            return "%s (…)" % label
+        if self.container_loaded.get(kind):
+            return "%s (%d)" % (label, len(self.catalog.by_source(kind)))
+        return label
+
+    def archive_entry_label(self) -> str:
+        count = len(self.catalog.by_source(SOURCE_ARCHIVE))
+        return "Архивы (/opt) (%d)" % count if count else "Архивы (/opt)"
+
+    def load_archive_apps(self) -> None:
+        if self.archive_loaded:
+            return
+        self.archive_loaded = True
+        try:
+            from .gui.catalogue import list_archive_apps
+
+            self.catalog.extend(list_archive_apps())
+        except Exception:  # noqa: BLE001 — /opt может быть пуст
+            pass
+
+    def ensure_container_apps(self, kind: str, force: bool = False) -> None:
+        """Грузит пакеты контейнера в фоне: dnf и pacman отвечают долго."""
+        if not self.container_available(kind):
+            self.set_message(
+                "[i] Контейнер %s не создан — C: управление контейнерами"
+                % self.actions.container_label(kind)
+            )
+            return
+        if kind in self.container_loading:
+            return
+        if self.container_loaded.get(kind) and not force:
+            return
+        self.container_loading.add(kind)
+        self.rebuild_sidebar()
+        self.set_message("[..] Загружаю пакеты %s…" % self.actions.container_label(kind))
+        threading.Thread(target=self._load_container, args=(kind,), daemon=True).start()
+
+    def _load_container(self, kind: str) -> None:
+        try:
+            from .gui.catalogue import list_container_packages
+
+            apps = list_container_packages(kind)
+        except Exception:  # noqa: BLE001 — каталог не должен ронять магазин
+            apps = []
+        self.container_pending[kind] = apps
+        self.container_ready.append(kind)
+
+    def refresh_containers(self, kind: Optional[str] = None) -> None:
+        """Сбрасывает кэш после создания, удаления или изменения контейнера."""
+        try:
+            from .gui.catalogue import invalidate_container_cache
+
+            invalidate_container_cache(kind)
+        except Exception:  # noqa: BLE001
+            pass
+        self.container_state_time = 0.0
+        kinds = [kind] if kind else ["yum", "aur"]
+        for item in kinds:
+            self.container_loaded[item] = False
+            if self.source == item:
+                self.ensure_container_apps(item, force=True)
+        self.rebuild_sidebar()
 
     def refresh_view(self, reset: bool = False) -> None:
         self.invalidate()
@@ -369,7 +496,7 @@ class CursesUI:
 
     def draw_header(self) -> None:
         stats = self.catalog.stats()
-        long_title = " %s %s (%s) " % (PRODUCT, VERSION, RELEASE)
+        long_title = " %s %s " % (PRODUCT, version_label())
         short_title = " %s %s " % (PRODUCT, VERSION)
         values = (
             stats.get(SOURCE_SPI, 0),
@@ -405,7 +532,12 @@ class CursesUI:
         self.addstr_safe(0, 0, title, self.attr(C_HEADER, curses.A_BOLD))
 
     def draw_search(self) -> None:
-        label = " Файл: " if self.search_mode == "file" else " Поиск: "
+        if self.search_mode == "file":
+            label = " Файл: "
+        elif self.search_mode == "container":
+            label = " Пакет %s: " % ("Fedora" if self.container_kind == "yum" else "Arch")
+        else:
+            label = " Поиск: "
         focus = "категории" if self.focus == "sidebar" else "пакеты"
         marker = "[фокус: %s]" % focus
         if len(marker) < self.width:
@@ -430,6 +562,8 @@ class CursesUI:
             self.addstr_safe(1, len(label) + len(self.query), "  (поиск активен)", self.attr(C_DIM))
         elif self.search_mode == "file":
             self.addstr_safe(1, len(label), "путь к .deb/.rpm/архиву и Enter", self.attr(C_DIM))
+        elif self.search_mode == "container":
+            self.addstr_safe(1, len(label), "имя пакета и Enter (Esc — отмена)", self.attr(C_DIM))
         else:
             self.addstr_safe(1, len(label), "введите запрос и нажмите /", self.attr(C_DIM))
 
@@ -643,7 +777,7 @@ class CursesUI:
 
     def draw_status(self) -> None:
         row = self.height - 2
-        hints = "Enter меню | i установить | r удалить | d скачать | / поиск | ? справка | q выход"
+        hints = "Enter меню | i уст. | r удал. | C контейнеры | D драйверы | T диагностика | / поиск | ? справка | q выход"
         self.addstr_safe(row, 0, " " * self.width, self.attr(C_STATUS))
         self.addstr_safe(row, 0, pad(hints, self.width), self.attr(C_STATUS))
         if self.task and self.task.running:
@@ -795,6 +929,15 @@ class CursesUI:
         if tag == "actions":
             self.run_action(index)
             return
+        if tag in ("containers", "container-actions"):
+            self.run_container_choice(index)
+            return
+        if tag == "maintenance":
+            self.run_maintenance_choice(index)
+            return
+        if tag == "container-install":
+            self.start_container_input(index)
+            return
         if tag == "sort":
             modes = list(self.catalog.SORTS)
             if 0 <= index < len(modes):
@@ -814,6 +957,12 @@ class CursesUI:
             if mode == "file":
                 if value.strip():
                     self.install_file(value.strip())
+                return
+            if mode == "container":
+                if value.strip():
+                    task = self.actions.install_in_container(self.container_kind, value.strip())
+                    if self.start_task(task, task.title):
+                        self.container_task_kind = self.container_kind
                 return
             self.apply_search(value)
             return
@@ -938,6 +1087,21 @@ class CursesUI:
         if key == ord("c"):
             self.start_task(self.actions.cleanup_cache(), "Очистка кэша")
             return
+        if key == ord("C"):
+            self.open_containers()
+            return
+        if key == ord("N"):
+            self.open_install_container()
+            return
+        if key == ord("D"):
+            self.open_dialog("info", "Драйверы", [], self.actions.drivers_text())
+            return
+        if key == ord("T"):
+            self.open_dialog("info", "Диагностика", [], self.actions.doctor_text())
+            return
+        if key == ord("M"):
+            self.open_maintenance()
+            return
         if key == ord("R"):
             self.set_message("[..] Перечитываю каталог…")
             self.update_apps = None
@@ -1016,6 +1180,8 @@ class CursesUI:
             self.source = entry.value
             self.category = CATEGORY_ALL
             self.only_installed = False
+            if entry.value in (SOURCE_YUM, SOURCE_AUR):
+                self.ensure_container_apps(entry.value)
         elif entry.kind == "category":
             self.category = entry.value
         self.focus = "list"
@@ -1029,6 +1195,138 @@ class CursesUI:
             self.set_message("[?] Найдено по запросу '%s': %d" % (self.query, len(self.visible_apps())))
         else:
             self.set_message("[i] Поиск сброшен")
+
+    # ------------------------------------------------------------------
+    # Диалоги контейнеров и обслуживания
+    # ------------------------------------------------------------------
+
+    def open_containers(self) -> None:
+        """Список контейнеров Fedora и Arch."""
+        options = []
+        self.pending_actions = []
+        for kind, name, label in (("yum", "spi-yum", "Fedora"), ("aur", "spi-arch", "Arch")):
+            state = "работает" if self.container_available(kind) else "не создан"
+            options.append("%s (%s): %s" % (label, name, state))
+            self.pending_actions.append(("select", kind))
+        options.append("Закрыть")
+        self.pending_actions.append(("close", None))
+        self.open_dialog(
+            "choose",
+            "Контейнеры",
+            options,
+            "Контейнеры distrobox дают пакеты Fedora (dnf) и Arch (AUR).",
+            tag="containers",
+        )
+
+    def open_container_menu(self, kind: str) -> None:
+        """Действия с одним контейнером."""
+        label = self.actions.container_label(kind)
+        name = "spi-yum" if kind == "yum" else "spi-arch"
+        if self.container_available(kind):
+            options = [
+                "Обновить пакеты",
+                "Показать установленные пакеты",
+                "Перечитать каталог",
+                "Удалить контейнер",
+                "Назад",
+            ]
+            self.pending_actions = [
+                ("update", kind),
+                ("list", kind),
+                ("reload", kind),
+                ("remove", kind),
+                ("back", None),
+            ]
+            text = "Контейнер %s (%s) работает." % (label, name)
+        else:
+            options = ["Создать контейнер", "Назад"]
+            self.pending_actions = [("create", kind), ("back", None)]
+            text = "Контейнер %s (%s) ещё не создан." % (label, name)
+        self.open_dialog("choose", "Контейнер %s" % label, options, text, tag="container-actions")
+
+    def run_container_choice(self, index: int) -> None:
+        if not 0 <= index < len(self.pending_actions):
+            return
+        action, kind = self.pending_actions[index]
+        if action == "select" and kind:
+            self.open_container_menu(kind)
+        elif action == "back":
+            self.open_containers()
+        elif action == "create" and kind:
+            self.start_container_task(self.actions.container_create(kind), kind)
+        elif action == "remove" and kind:
+            self.start_container_task(self.actions.container_remove(kind), kind)
+        elif action == "update" and kind:
+            self.start_container_task(self.actions.container_update(kind), kind)
+        elif action == "list" and kind:
+            self.open_dialog(
+                "info",
+                "Пакеты %s" % self.actions.container_label(kind),
+                [],
+                self.actions.container_packages(kind),
+            )
+        elif action == "reload" and kind:
+            self.refresh_containers(kind)
+            self.set_message("[..] Перечитываю пакеты %s…" % self.actions.container_label(kind))
+
+    def start_container_task(self, task: Task, kind: str) -> None:
+        self.container_task_kind = kind
+        if not self.start_task(task, task.title):
+            self.container_task_kind = None
+
+    def open_install_container(self) -> None:
+        self.pending_actions = [("yum", None), ("aur", None), ("close", None)]
+        self.open_dialog(
+            "choose",
+            "Установить в контейнер",
+            ["Fedora (dnf)", "Arch (AUR)", "Отмена"],
+            "Имя пакета вводится в строке сверху.",
+            tag="container-install",
+        )
+
+    def start_container_input(self, index: int) -> None:
+        if index not in (0, 1):
+            return
+        self.container_kind = "yum" if index == 0 else "aur"
+        if not self.container_available(self.container_kind):
+            self.set_message(
+                "[i] Контейнер %s не создан — C: управление контейнерами"
+                % self.actions.container_label(self.container_kind)
+            )
+            return
+        self.focus = "search"
+        self.search_mode = "container"
+        self.search_input = ""
+        self.search_cursor = 0
+
+    def open_maintenance(self) -> None:
+        from .actions import download_dir
+
+        self.pending_actions = [("files", None), ("cleanup", None), ("close", None)]
+        self.open_dialog(
+            "choose",
+            "Обслуживание",
+            ["Загруженные файлы", "Очистить кэш загрузок", "Закрыть"],
+            "Кэш: %s" % download_dir(),
+            tag="maintenance",
+        )
+
+    def run_maintenance_choice(self, index: int) -> None:
+        if not 0 <= index < len(self.pending_actions):
+            return
+        action, _ = self.pending_actions[index]
+        if action == "files":
+            files = self.actions.downloaded_files()
+            if not files:
+                text = "Загруженных пакетов нет"
+            else:
+                text = "\n".join(
+                    "%s  %s" % (human_size(size), os.path.basename(path))
+                    for path, size in files
+                )
+            self.open_dialog("info", "Загруженные файлы", [], text)
+        elif action == "cleanup":
+            self.start_task(self.actions.cleanup_cache(), "Очистка кэша")
 
     # ------------------------------------------------------------------
     # Операции
@@ -1063,7 +1361,9 @@ class CursesUI:
             lines.append("  %-18s %s" % (key, description))
         lines.append("")
         lines.append("SPI Store показывает приложения из репозитория SPI, APT,")
-        lines.append("Flatpak и наборов драйверов и умеет их устанавливать.")
+        lines.append("Flatpak, наборов драйверов, контейнеров Fedora и Arch и /opt.")
+        lines.append("C — создать, обновить или удалить контейнер; N — установить")
+        lines.append("пакет в контейнер по имени; D — драйверы; T — диагностика.")
         return "\n".join(lines)
 
     def show_details(self, app: App) -> None:
@@ -1205,6 +1505,15 @@ class CursesUI:
         if self.source == "updates":
             self.update_apps = None
             self.ensure_updates()
+        kind = getattr(self, "container_task_kind", None)
+        self.container_task_kind = None
+        if code == 0 and kind:
+            self.refresh_containers(kind)
+        if code == 0:
+            # Установка/удаление архива меняет список /opt.
+            self.catalog.remove_source(SOURCE_ARCHIVE)
+            self.archive_loaded = False
+            self.load_archive_apps()
         self.refresh_view()
         self.rebuild_sidebar()
 

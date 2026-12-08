@@ -5,9 +5,16 @@
 интерфейсы: полноэкранный TUI на curses и запасной текстовый режим.
 """
 
-VERSION = "4.3.0"
+VERSION = "v4"
 RELEASE = "v4"
 PRODUCT = "SPI Store"
 TAGLINE = "магазин приложений"
 
-__all__ = ["VERSION", "RELEASE", "PRODUCT", "TAGLINE"]
+def version_label() -> str:
+    """Метка версии без повтора: «v4», а не «v4 (v4)»."""
+    if RELEASE and RELEASE != VERSION:
+        return "%s (%s)" % (VERSION, RELEASE)
+    return VERSION
+
+
+__all__ = ["VERSION", "RELEASE", "PRODUCT", "TAGLINE", "version_label"]

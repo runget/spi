@@ -16,7 +16,16 @@ import threading
 import time
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from .model import App, SOURCE_APT, SOURCE_DRIVERS, SOURCE_FLATPAK, SOURCE_SPI
+from .model import (
+    App,
+    SOURCE_APT,
+    SOURCE_ARCHIVE,
+    SOURCE_AUR,
+    SOURCE_DRIVERS,
+    SOURCE_FLATPAK,
+    SOURCE_SPI,
+    SOURCE_YUM,
+)
 from .util import cache_dir_is_safe, has_command, run_capture
 
 DEFAULT_DOWNLOAD_DIR = "/var/cache/spi/downloads"
@@ -193,7 +202,8 @@ class StoreActions:
         return os.geteuid() == 0
 
     def needs_root(self, app: App) -> bool:
-        if app.source == SOURCE_FLATPAK:
+        # Flatpak и контейнеры distrobox работают от пользователя.
+        if app.source in (SOURCE_FLATPAK, SOURCE_YUM, SOURCE_AUR):
             return False
         return True
 
@@ -246,6 +256,12 @@ class StoreActions:
             return self._flatpak_task("Установка %s" % app.name, app.identifier)
         if app.source == SOURCE_DRIVERS:
             return self._rdt_task("Установка драйверов %s" % app.name, app.identifier)
+        if app.source == SOURCE_YUM:
+            return self._spi_task("Установка %s в Fedora" % app.name,
+                                  ["install", "--yum", app.identifier])
+        if app.source == SOURCE_AUR:
+            return self._spi_task("Установка %s из AUR" % app.name,
+                                  ["install", "--aur", app.identifier])
         return self._failed_task("Неизвестный источник: %s" % app.source)
 
     def remove(self, app: App, packages: Optional[Sequence[str]] = None) -> Task:
@@ -258,6 +274,15 @@ class StoreActions:
             if not targets:
                 return self._failed_task("Неизвестно, какие пакеты удалять")
             return self._apt_task("Удаление драйверов %s" % app.name, ["apt-get", "remove", "-y", "--"] + targets)
+        if app.source == SOURCE_YUM:
+            return self._spi_task("Удаление %s из Fedora" % app.name,
+                                  ["remove", "--yum", app.identifier])
+        if app.source == SOURCE_AUR:
+            return self._spi_task("Удаление %s из Arch" % app.name,
+                                  ["remove", "--aur", app.identifier])
+        if app.source == SOURCE_ARCHIVE:
+            return self._spi_task("Удаление %s" % app.name,
+                                  ["remove", "--archive", app.identifier])
         targets = list(packages or [app.identifier])
         if not targets:
             return self._failed_task("Неизвестно, какие пакеты удалять")
@@ -417,6 +442,67 @@ class StoreActions:
             [shutil.which("spi") or "/usr/bin/spi", "repo-update", url],
         )
 
+    # -- контейнеры и диагностика ----------------------------------------
+
+    @staticmethod
+    def spi_binary() -> str:
+        return shutil.which("spi") or "/usr/bin/spi"
+
+    def _spi_task(self, title: str, arguments: Sequence[str]) -> Task:
+        return self._task(title, [self.spi_binary()] + list(arguments))
+
+    def container_status(self) -> str:
+        """Текст состояния контейнеров для диалога."""
+        code, output = run_capture([self.spi_binary(), "container", "list"], timeout=120)
+        if not output.strip():
+            return "Контейнеры недоступны: %s" % (output.strip() or "нет ответа")
+        return output.strip()
+
+    def container_packages(self, kind: str) -> str:
+        """Список установленных пакетов контейнера (для справки)."""
+        from .gui.catalogue import container_installed
+
+        installed = container_installed(kind)
+        if not installed:
+            return "В контейнере нет установленных пакетов"
+        return "\n".join("%s %s" % (name, version) for name, version in sorted(installed.items()))
+
+    def remove_container_package(self, kind: str, package: str) -> Task:
+        package = (package or "").strip()
+        if kind not in ("yum", "aur"):
+            return self._failed_task("Неизвестный контейнер: %s" % kind)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:@-]*", package):
+            return self._failed_task("Некорректное имя пакета: %s" % package)
+        flag = "--yum" if kind == "yum" else "--aur"
+        return self._spi_task(
+            "Удаление %s из %s" % (package, self.container_label(kind)),
+            ["remove", flag, package],
+        )
+
+    def container_create(self, kind: str) -> Task:
+        return self._spi_task("Создание контейнера %s" % self.container_label(kind),
+                              ["container", "create", kind])
+
+    def container_remove(self, kind: str) -> Task:
+        return self._spi_task("Удаление контейнера %s" % self.container_label(kind),
+                              ["container", "remove", kind])
+
+    def container_update(self, kind: str) -> Task:
+        return self._spi_task("Обновление контейнера %s" % self.container_label(kind),
+                              ["container", "update", kind])
+
+    @staticmethod
+    def container_label(kind: str) -> str:
+        return "Fedora" if kind == "yum" else "Arch"
+
+    def drivers_text(self) -> str:
+        code, output = run_capture(["bash", self.rdt_path, "list"], timeout=60)
+        return output.strip() or "Список драйверов пуст"
+
+    def doctor_text(self) -> str:
+        code, output = run_capture([self.spi_binary(), "doctor"], timeout=120)
+        return output.strip() or "Диагностика не вернула данных"
+
     def install_driver(self, kind: str) -> Task:
         if not self.prepare_root():
             return self._failed_task("Установка отменена")
@@ -473,6 +559,13 @@ class StoreActions:
 
     def after_task(self, task: Optional[Task], app: Optional[App]) -> None:
         """Обрабатывает результат операции: запоминает установленный пакет."""
+        if app is not None and app.source in (SOURCE_YUM, SOURCE_AUR):
+            try:
+                from .gui.catalogue import invalidate_container_cache
+
+                invalidate_container_cache(app.source)
+            except Exception:  # noqa: BLE001 — кэш не критичен
+                pass
         if task is None or app is None or self.index is None:
             return
         if task.returncode != 0:

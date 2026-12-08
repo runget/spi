@@ -27,7 +27,7 @@ done
 # а не после публикации пакета с разными версиями в --version и в контроле.
 check_version() {
     local file="$1" pattern="$2" found
-    found="$(grep -oE "$pattern" "$ROOT/$file" | head -n 1 | grep -oE '[0-9][^\"]*' || true)"
+    found="$(grep -oE "$pattern" "$ROOT/$file" | head -n 1 | grep -oE '[0-9][0-9.]*' | sed 's/\.$//' || true)"
     if [ "$found" != "$VERSION" ]; then
         echo "Ошибка: версия в $file ($found) не совпадает с packaging/control ($VERSION)" >&2
         exit 1
@@ -37,7 +37,7 @@ check_version src/spi '^VERSION="[^"]+"'
 check_version src/spm '^VERSION = "[^"]+"'
 check_version src/rdt '^VERSION="[^"]+"'
 check_version src/spi_store/__init__.py '^VERSION = "[^"]+"'
-check_version src/store '^Version [0-9][^ ]*[0-9]'
+check_version src/store '^Version v?[0-9][^ ]*'
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf -- "$STAGE"' EXIT

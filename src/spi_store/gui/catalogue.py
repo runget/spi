@@ -12,16 +12,21 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from typing import Dict, List, Optional, Sequence
 
-from ..model import App, SOURCE_DRIVERS, SOURCE_FLATPAK, SOURCE_SPI
+from ..model import (
+    App,
+    SOURCE_ARCHIVE,
+    SOURCE_AUR,
+    SOURCE_DRIVERS,
+    SOURCE_FLATPAK,
+    SOURCE_SPI,
+    SOURCE_YUM,
+)
 from ..sources import flatpak_remote_rows
 from ..util import has_command, run_capture
 from . import commands
-
-SOURCE_YUM = "yum"
-SOURCE_AUR = "aur"
-SOURCE_ARCHIVE = "archive"
 
 CONTAINERS = (("yum", "spi-yum", "Fedora"), ("aur", "spi-arch", "Arch"))
 
@@ -51,19 +56,60 @@ def _container_command(container: str, argv: Sequence[str]) -> Optional[List[str
     return ["distrobox", "enter", container, "--"] + list(argv)
 
 
+#: Установленные пакеты контейнера: имя -> версия. Кэш на 20 секунд, чтобы
+#: перерисовка интерфейса не запускала rpm/pacman на каждое нажатие.
+_CONTAINER_CACHE: Dict[str, tuple] = {}
+CONTAINER_CACHE_TTL = 20
+
+
+def container_installed(kind: str) -> Dict[str, str]:
+    """Пакеты, установленные в контейнере: имя -> версия."""
+    now = time.time()
+    cached = _CONTAINER_CACHE.get(kind)
+    if cached and now - cached[0] < CONTAINER_CACHE_TTL:
+        return cached[1]
+    result: Dict[str, str] = {}
+    if kind == "yum":
+        command = _container_command("spi-yum", ["rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\n"])
+    else:
+        command = _container_command("spi-arch", ["pacman", "-Q"])
+    if command is not None:
+        code, output = run_capture(command, timeout=60)
+        if code == 0:
+            for line in output.splitlines():
+                parts = line.split("\t") if "\t" in line else line.split()
+                if not parts:
+                    continue
+                name = parts[0].strip()
+                if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$", name):
+                    continue
+                result[name] = parts[1].strip() if len(parts) > 1 else ""
+    _CONTAINER_CACHE[kind] = (now, result)
+    return result
+
+
+def invalidate_container_cache(kind: Optional[str] = None) -> None:
+    """Сбрасывает кэш после установки или удаления пакета."""
+    if kind is None:
+        _CONTAINER_CACHE.clear()
+    else:
+        _CONTAINER_CACHE.pop(kind, None)
+
+
 # ---------------------------------------------------------------------------
 # Контейнеры
 # ---------------------------------------------------------------------------
 
 
 def list_yum_packages() -> List[App]:
-    """Пакеты, доступные в контейнере Fedora."""
+    """Пакеты контейнера Fedora: доступные и установленные."""
     command = _container_command("spi-yum", ["dnf", "-q", "list", "available"])
     if command is None:
         return []
-    code, output = run_capture(command, timeout=120)
+    code, output = run_capture(command, timeout=180)
     if code != 0:
-        return []
+        output = ""
+    installed = container_installed("yum")
 
     apps: List[App] = []
     seen = set()
@@ -95,10 +141,27 @@ def list_yum_packages() -> List[App]:
                 source=SOURCE_YUM,
                 identifier=name,
                 version=parts[1],
+                installed=name in installed,
             )
         )
         if len(apps) >= CONTAINER_LIMIT:
             break
+    for name, version in sorted(installed.items()):
+        if name in seen:
+            continue
+        seen.add(name)
+        apps.append(
+            App(
+                name=name,
+                developer="Fedora (контейнер)",
+                description="Установлен в контейнере Fedora",
+                category="Контейнеры",
+                source=SOURCE_YUM,
+                identifier=name,
+                version=version,
+                installed=True,
+            )
+        )
     return apps
 
 
@@ -125,7 +188,7 @@ def list_aur_packages() -> List[App]:
             App(
                 name=name,
                 developer="Arch (контейнер)",
-                description="Пакет из контейнера Arch",
+                description="Установлен в контейнере Arch",
                 category="Контейнеры",
                 source=SOURCE_AUR,
                 identifier=name,
@@ -139,6 +202,7 @@ def list_aur_packages() -> List[App]:
 def search_aur(query: str) -> List[App]:
     """Поиск пакетов в AUR через контейнер."""
     command = _container_command("spi-arch", ["yay", "-Ss", query])
+    installed = container_installed("aur")
     if command is None:
         return []
     code, output = run_capture(command, timeout=90)
@@ -166,11 +230,21 @@ def search_aur(query: str) -> List[App]:
                 category="Контейнеры",
                 source=SOURCE_AUR,
                 identifier=identifier,
+                installed=identifier in installed,
             )
         )
         if len(apps) >= 400:
             break
     return apps
+
+
+def list_container_packages(kind: str) -> List[App]:
+    """Пакеты контейнера по виду: yum (Fedora) или aur (Arch)."""
+    if kind == "yum":
+        return list_yum_packages()
+    if kind == "aur":
+        return list_aur_packages()
+    return []
 
 
 # ---------------------------------------------------------------------------

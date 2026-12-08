@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SPI Store 4.3.0 — магазин приложений для Linux</title>
+<title>SPI Store v4 — магазин приложений для Linux</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -241,7 +241,7 @@ footer code{font-size:12.5px}
     <div class="appicon">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4c-1.1 0-2 .9-2 2v3.01c0 .72.43 1.34 1 1.69V20c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V8.7c.57-.35 1-.97 1-1.69V4c0-1.1-.9-2-2-2zm-5 12H9v-2h6v2zm5-7H4V4h16v3z"/></svg>
     </div>
-    <div class="appbar-title">SPI Store<span>4.3.0 · релиз v4</span></div>
+    <div class="appbar-title">SPI Store<span>v4 · установщик и магазин</span></div>
     <nav>
       <button class="iconbtn" id="themeToggle" title="Сменить тему" aria-label="Сменить тему">
         <svg id="themeIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 000-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/></svg>
@@ -254,16 +254,17 @@ footer code{font-size:12.5px}
 
   <!-- ===== герой ===== -->
   <div class="hero">
-    <div class="eyebrow">РЕЛИЗ v4 · версия 4.3.0 · исправления аудита</div>
+    <div class="eyebrow">РЕЛИЗ v4 · единая версия · терминал и окно</div>
     <h1>Магазин приложений <em>SPI&nbsp;Store</em> — все функции SPI в одном окне</h1>
     <p>
-      Версия <strong>4.3.0 (релиз v4)</strong> закрывает функциональность: <strong>окно GTK 3</strong>
+      <strong>Версия v4</strong> закрывает функциональность: <strong>окно GTK 3</strong>
       с боковой панелью, сеткой плиток с иконками, панелью подробностей, поиском,
-      разделом обновлений и журналом операций. В окне доступны <strong>все функции
-      SPI</strong> — от установки локального `.deb` и пакета из другого дистрибутива
-      до обновления системы. Терминальный режим живёт под командой
-      <code style="font-family:var(--mono);font-size:15px">spi store tui</code>
-      и умеет то же самое: обновления, установку из Fedora/Arch и настройки.
+      разделом обновлений и журналом операций. В окне и в терминале доступны
+      <strong>все функции SPI</strong> — от установки локального `.deb` и пакета из
+      Fedora или Arch до управления контейнерами и обновления системы. Терминальный
+      режим <code style="font-family:var(--mono);font-size:15px">spi store tui</code>
+      получил источники Fedora и Arch, архивы `/opt`, клавиши `C`, `N`, `D`, `T`, `M`
+      и текстовые меню контейнеров и диагностики.
       Для проверки окружения есть <code style="font-family:var(--mono);font-size:15px">spi doctor</code>.
     </p>
     <div class="row">
@@ -278,11 +279,11 @@ footer code{font-size:12.5px}
       <a class="btn btn-text" href="#delta">Что изменилось</a>
     </div>
     <div class="chips">
-      <span class="chip accent">версия <b>4.3.0</b></span>
+      <span class="chip accent">версия <b>v4</b></span>
       <span class="chip assist">интерфейс <b>GTK 3 + TUI</b></span>
       <span class="chip assist">тестов <b>353 пройдено</b></span>
       <span class="chip assist">каталог <b>63 000+ приложений</b></span>
-      <span class="chip assist">источников <b>4</b></span>
+      <span class="chip assist">источников <b>7</b></span>
       <span class="chip assist">статус <b>стабильный релиз</b></span>
     </div>
   </div>
@@ -299,9 +300,9 @@ footer code{font-size:12.5px}
   <section id="delta">
     <h2 class="sec-title">
       <span class="lead-ico"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 6.9H22l-5.8 4.2 2.2 6.9L12 16.5 5.6 20l2.2-6.9L2 8.9h7.6z"/></svg></span>
-      Что изменилось в 4.3.0
+      Что изменилось в v4
     </h2>
-    <p class="sec-sub">Ветка 4.0.0 знала только терминал, 4.1.3 — первое окно, 4.2.0 — переписанный интерфейс. 4.3.0 закрывает оставшиеся операции и доводит сборку до беты.</p>
+    <p class="sec-sub">Ветка 4.0.0 знала только терминал, 4.1.3 — первое окно, 4.2.0 — переписанный интерфейс. v4 доводит терминал до возможностей окна и выпускает единую версию.</p>
     <div class="delta">
       <div class="side">
         <h3>4.0.0 — только терминал</h3>
@@ -316,15 +317,16 @@ footer code{font-size:12.5px}
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>
       </div>
       <div class="side new">
-        <h3>4.3.0 — все функции SPI</h3>
+        <h3>v4 — все функции SPI и в терминале</h3>
         <ul>
-          <li>Установка из другого дистрибутива: Fedora или Arch</li>
-          <li>Создание контейнера прямо из окна</li>
-          <li>Настройки: свой адрес списка пакетов</li>
-          <li>Запуск программы с аргументами</li>
-          <li>Очистка кэша из окна загрузок</li>
-          <li>Пустое состояние с объяснением и действием</li>
-          <li>Ни одного предупреждения GTK при запуске</li>
+          <li>Источники Fedora и Arch в TUI, пакеты грузятся в фоне</li>
+          <li><code>C</code> — создать, обновить или удалить контейнер, <code>N</code> — установить по имени</li>
+          <li>Архивы <code>/opt</code> — отдельный источник с удалением</li>
+          <li><code>D</code> — драйверы, <code>T</code> — диагностика, <code>M</code> — кэш</li>
+          <li>Команда <code>spi container list|create|update|remove</code></li>
+          <li>Текстовые меню контейнеров и диагностики</li>
+          <li>Исправлены пайпы (<code>spi list | head</code>) и ложные «установлено»</li>
+          <li>Ярлыки из контейнеров ставятся и при запуске от root</li>
         </ul>
       </div>
     </div>
@@ -511,7 +513,7 @@ footer code{font-size:12.5px}
       <div class="body">
         <h3>Установить пакет</h3>
 <pre class="cmd"><span class="c"># из корня репозитория</span>
-sudo apt-get install -y ./spi_v4.3.0.deb</pre>
+sudo apt-get install -y ./spi_v4.deb</pre>
       </div>
     </div>
     <div class="step">
@@ -567,7 +569,7 @@ spi store update</pre>
         Стабильный релиз v4
       </h3>
       <ul>
-        <li>Это стабильный релиз <code>v4</code> версии <code>4.3.0</code>. Функциональность и формат файла состояния зафиксированы для линейки v4; исправления выходят в этой же версии.</li>
+        <li>Версия <code>v4</code>: единый номер без промежуточных значений. Функциональность и формат файла состояния зафиксированы для линейки v4; исправления выходят в этой же версии.</li>
         <li>Иконки части приложений приходят с сайта разработчика — нужен интернет. Без сети остаются плейсхолдеры и иконки темы.</li>
         <li>Каталог APT читается через <code>apt-cache dumpavail</code>: первый запуск занимает 1–3 секунды, дальше каталог догружается в фоне.</li>
         <li>В сетке показываются первые 240 приложений — уточните запрос или выберите категорию.</li>
@@ -578,7 +580,7 @@ spi store update</pre>
   </section>
 
   <footer>
-    <div>SPI 4.3.0 · релиз v4 · <code>SPI Store</code> (GTK 3 + TUI)</div>
+    <div>SPI v4 · <code>SPI Store</code> (GTK 3 + TUI)</div>
     <div>GNU GPL v3.0 или новее · SPI 2.0: Kolyadual · v3: parovozvless, kirilldual0987</div>
   </footer>
 </div>
