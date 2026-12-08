@@ -1,7 +1,7 @@
 # SPI v4 — установщик пакетов и магазин приложений
 
-Универсальный установщик пакетов для Debian 13/12, Ubuntu, Linux Mint, ZorinOS
-и Runget OS. Основная целевая система — **Debian 13 (trixie)**.
+Универсальный установщик пакетов для Runget, Debian 13/12, Ubuntu, Linux Mint, ZorinOS
+и других. Основная целевая система — **Debian 13 (trixie)**.
 Это форк [SPI 2.0](https://github.com/Kolyadual/spi) от Kolyadual с исправлением
 регрессий, ошибок и переработкой опасных мест.
 
