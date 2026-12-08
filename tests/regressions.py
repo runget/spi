@@ -185,7 +185,7 @@ def check_downloaded_path_parser() -> None:
         actions = StoreActions(host=object())
         variants = [
             "Файл: %s" % path,
-            "Использую кэш: %s (флаг --force — скачать заново)" % path,
+            "Кэш: %s (флаг --force — скачать заново)" % path,
             "Установка пакета: %s" % path,
         ]
         for line in variants:

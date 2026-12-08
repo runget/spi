@@ -1225,7 +1225,13 @@ doctor() {
             flatpak)   detail="не установлен: Flatpak-приложения недоступны" ;;
             distrobox) detail="не установлен: Fedora/Arch-контейнеры недоступны" ;;
             alien)     detail="не установлен: .rpm не конвертируется" ;;
-            *)         detail="не найден: магазин запускайте от root" ;;
+            pkexec|sudo)
+                if [ "$(id -u)" -eq 0 ]; then
+                    doctor_line ok "$tool" "не нужен: SPI запущен от root"
+                    continue
+                fi
+                detail="не найден: без root системные операции недоступны"
+                ;;
         esac
         doctor_line warn "$tool" "$detail"
     done
@@ -1308,7 +1314,7 @@ doctor() {
 }
 
 show_help() {
-    printf '%b\n' "${BLUE}SPI — System Package Installer ${VERSION}${NC}"
+    printf '%b\n' "${BLUE}SPI ${VERSION} — установщик пакетов${NC}"
     printf '%s\n' "Универсальный установщик пакетов для Debian/Ubuntu/Mint/ZorinOS и Runget OS."
     printf '%s\n' "Поддерживает APT, SPI-репозиторий, DNF (Fedora), AUR (Arch), Flatpak,"
     printf '%s\n' "локальные .deb/.rpm, драйверы и самораспаковывающиеся tar-архивы."
@@ -1349,14 +1355,14 @@ show_help() {
     printf '%s\n' "       spi install --aur <пакет>        Установить пакет из AUR в Arch-контейнер"
     printf '\n'
     printf '%b\n' "${YELLOW}Магазин приложений:${NC}"
-    printf '%s\n' "  spi store                           Графический магазин приложений (GTK)"
-    printf '%s\n' "  spi store tui                       Терминальный магазин приложений"
-    printf '%s\n' "  spi store list                      Вывести каталог и выйти"
-    printf '%s\n' "  spi store json                      Вывести каталог в JSON"
-    printf '%s\n' "  spi store search <запрос>           Поиск по каталогу"
-    printf '%s\n' "  spi store update                    Обновить список пакетов репозитория"
-    printf '%s\n' "  spi store updates                   Показать доступные обновления"
-    printf '%s\n' "  sudo spi store upgrade              Обновить APT, Flatpak и контейнеры"
+    printf '%s\n' "  spi store                             Графический магазин приложений (GTK)"
+    printf '%s\n' "  spi store tui                         Терминальный магазин приложений"
+    printf '%s\n' "  spi store list                        Вывести каталог и выйти"
+    printf '%s\n' "  spi store json                        Вывести каталог в JSON"
+    printf '%s\n' "  spi store search <запрос>             Поиск по каталогу"
+    printf '%s\n' "  spi store update                      Обновить список пакетов репозитория"
+    printf '%s\n' "  spi store updates                     Показать доступные обновления"
+    printf '%s\n' "  sudo spi store upgrade                Обновить APT, Flatpak и контейнеры"
     printf '\n'
     printf '%b\n' "${YELLOW}Прочее:${NC}"
     printf '%s\n' "  spi run <программа> [аргументы]       Запустить программу (в т.ч. из контейнера)"

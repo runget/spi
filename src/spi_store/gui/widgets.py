@@ -7,6 +7,8 @@ from typing import Callable, Dict, List, Optional
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, GdkPixbuf, Gtk, Pango  # noqa: E402
 

@@ -245,13 +245,13 @@ assert_file "deb скачан" "$GOOD_DEB"
 assert_eq "скачанный файл является deb" "$(head -c 8 "$GOOD_DEB" 2>/dev/null)" "!<arch>"
 check_rc "повторная загрузка из кэша" 0 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm download good
-assert_contains "использован кэш" "Использую кэш"
+assert_contains "использован кэш" "Кэш:"
 check_rc "загрузка по номеру" 0 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm download 1
 assert_file "пакет по номеру доступен" "$(find "$DL" -maxdepth 1 -name '*.deb' -print -quit)"
 check_rc "загрузка с --force" 0 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm download --force good
-assert_not_contains "кэш не использован при --force" "Использую кэш"
+assert_not_contains "кэш не использован при --force" "Кэш:"
 
 check_rc "HTML не принимается как deb" 1 \
     env SPI_REPO_DIR="$REPO" SPI_DOWNLOAD_DIR="$DL" python3 /usr/share/spi/spm download bad
@@ -312,13 +312,13 @@ check_rc "cleanup не чистит системный каталог" 1 \
     env SPI_DOWNLOAD_DIR=/etc spi cleanup --yes
 assert_contains "cleanup: небезопасный каталог" "Небезопасный каталог кэша"
 
-echo "== SPI Store =="
+echo "== Магазин SPI =="
 STORE_STATE="$WORK/store-state"
 mkdir -p "$STORE_STATE"
 STORE_ENV="SPI_REPO_DIR=$REPO SPI_DOWNLOAD_DIR=$DL SPI_STORE_STATE_DIR=$STORE_STATE"
 
 check_rc "spi store --help" 0 spi store --help
-assert_contains "справка магазина" "SPI Store"
+assert_contains "справка магазина" "Единый каталог приложений"
 assert_contains "справка упоминает графический режим" "графический"
 check_rc "spi store tui --help" 0 spi store tui --help
 check_rc "spi store list" 0 env $STORE_ENV spi store list --source spi --no-apt --no-flatpak
@@ -445,7 +445,7 @@ else
     echo "  skip графический режим (нет xvfb-run)"
 fi
 
-echo "== Установка через SPI Store =="
+echo "== Установка через магазин SPI =="
 # Реестр spm помнит прошлые установки: убираем хвосты, иначе каталог
 # покажет good уже установленным и магазин предложит «Удалить».
 spi remove --apt spi-test >/dev/null 2>&1 || true
@@ -459,7 +459,7 @@ assert_file_contains "в файле состояния имя пакета" "spi
 check_rc "каталог показывает установленным" 0 env $STORE_ENV spi store --list --source spi --installed --no-apt --no-flatpak
 assert_contains "установленный пакет в списке" "good"
 
-echo "== Удаление через SPI Store =="
+echo "== Удаление через магазин SPI =="
 printf '1\n2\n1\nд\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak >"$WORK/store-remove.log" 2>&1
 check_rc "пакет spi-test удалён магазином" 1 dpkg-query -W -f='${Status}' spi-test
 
@@ -923,7 +923,7 @@ check_rc "man-страница описывает маркеры" 0 \
 check_rc "README описывает маркеры" 0 \
     grep -q 'Обозначения в выводе' README.md
 check_rc "README описывает магазин" 0 \
-    grep -q 'SPI Store' README.md
+    grep -q 'spi store' README.md
 check_rc "man-страница магазина существует" 0 \
     grep -q 'SPI-STORE' packaging/spi-store.1
 check_rc "spi help упоминает магазин" 0 \

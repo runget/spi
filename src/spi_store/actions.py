@@ -598,7 +598,7 @@ class StoreActions:
                 if not line.startswith(prefix):
                     continue
                 candidate = line.split(":", 1)[1].strip()
-                # «Использую кэш: /path.deb (флаг --force — скачать заново)»
+                # «Кэш: /path.deb (флаг --force — скачать заново)»
                 if " (" in candidate:
                     candidate = candidate.split(" (", 1)[0].strip()
                 if candidate and os.path.isfile(candidate):
