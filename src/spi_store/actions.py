@@ -1,4 +1,4 @@
-"""Операции SPI Store: установка, удаление, загрузка, обновление.
+"""Операции магазина SPI: установка, удаление, загрузка, обновление.
 
 Все операции выполняются реальными системными командами (apt-get, flatpak,
 spm, rdt). Вывод команды построчно передаётся в интерфейс, поэтому журнал
@@ -592,7 +592,7 @@ class StoreActions:
 
     def path_of_downloaded(self, lines: Sequence[str]) -> Optional[str]:
         """Ищет путь к deb в выводе spm (загрузка, кэш или установка)."""
-        prefixes = ("Файл:", "Использую кэш:", "Установка пакета:")
+        prefixes = ("Файл:", "Кэш:", "Установка пакета:")
         for line in lines:
             for prefix in prefixes:
                 if not line.startswith(prefix):

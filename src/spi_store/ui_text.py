@@ -1,4 +1,4 @@
-"""Запасной текстовый режим SPI Store.
+"""Текстовый режим `spi store --text`.
 
 Используется, когда полноэкранный режим недоступен: терминал не поддерживает
 curses, запускается без интерактивного TTY или пользователь явно выбрал
@@ -183,7 +183,7 @@ class TextUI:
     def updates_menu(self) -> None:
         """Доступные обновления APT, Flatpak и контейнеров."""
         self.line("")
-        self.set_message("[..] Проверяю обновления…")
+        self.set_message("[..] Проверка обновлений…")
         try:
             from .gui.catalogue import list_updates
 
@@ -271,7 +271,7 @@ class TextUI:
                 "[i] Контейнер %s не создан — пункт 6 главного меню" % label
             )
             return
-        self.set_message("[..] Загружаю пакеты %s…" % label)
+        self.set_message("[..] Загрузка пакетов %s…" % label)
         if force:
             invalidate_container_cache(kind)
         apps = list_container_packages(kind)
@@ -409,7 +409,7 @@ class TextUI:
         """Адрес списка пакетов SPI."""
         current = self.actions.repo_url()
         self.line("")
-        self.line("Настройки SPI Store")
+        self.line("Настройки SPI")
         self.rule()
         self.line("Адрес списка пакетов: %s" % (current or "по умолчанию"))
         answer = self.ask("Новый адрес (Enter — оставить, - — сбросить): ")
@@ -655,9 +655,9 @@ class TextUI:
 
     def show_help(self) -> None:
         self.line("")
-        self.line("SPI Store — справка")
+        self.line("SPI — справка")
         self.rule()
-        self.line("SPI Store показывает единый каталог приложений из репозитория SPI,")
+        self.line("Магазин SPI показывает единый каталог приложений из репозитория SPI,")
         self.line("APT, Flatpak и наборов драйверов и позволяет устанавливать и удалять их.")
         self.line("")
         self.line("Полноэкранный режим (клавиши):")

@@ -406,7 +406,7 @@ class SimplePackageManager:
 
         final_path = self.download_dir / self._filename_for(package)
         if final_path.exists() and final_path.stat().st_size > 0 and self._is_deb(final_path) and not force:
-            print(f"Использую кэш: {final_path} (флаг --force — скачать заново)")
+            print(f"Кэш: {final_path} (флаг --force — скачать заново)")
             return final_path
 
         # Свой .part на процесс: параллельные загрузки не затирают друг друга.
@@ -589,7 +589,7 @@ class SimplePackageManager:
 
         if result.stderr:
             print(result.stderr.rstrip(), file=sys.stderr)
-        print("[..] Пробую исправить зависимости...")
+        print("[..] Попытка исправить зависимости...")
         fix = subprocess.run(
             ["apt-get", "--fix-broken", "install", "-y"],
             capture_output=True,

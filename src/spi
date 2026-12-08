@@ -159,7 +159,7 @@ ensure_distrobox() {
         return 0
     fi
     require_root
-    info "distrobox/podman не найдены. Устанавливаю..."
+    info "distrobox/podman не найдены. Установка..."
     apt_get install -y distrobox podman || die "не удалось установить distrobox и podman"
     have distrobox || die "distrobox всё ещё недоступен"
 }
@@ -169,7 +169,7 @@ ensure_flatpak() {
         return 0
     fi
     require_root
-    info "flatpak не найден. Устанавливаю..."
+    info "flatpak не найден. Установка..."
     apt_get install -y flatpak || die "не удалось установить flatpak"
     have flatpak || die "flatpak всё ещё недоступен"
 }
@@ -179,7 +179,7 @@ ensure_alien() {
         return 0
     fi
     require_root
-    info "alien не найден. Устанавливаю..."
+    info "alien не найден. Установка..."
     apt_get install -y alien || die "не удалось установить alien"
     have alien || die "alien всё ещё недоступен"
 }
@@ -210,12 +210,12 @@ ensure_container() {
     fi
 
     ensure_distrobox
-    info "Создаю контейнер $name ($image)..."
+    info "Создание контейнера $name ($image)..."
     as_user distrobox create --name "$name" --image "$image" --yes \
         || die "не удалось создать контейнер $name"
 
     if [ "$name" = "spi-arch" ]; then
-        info "Настраиваю yay в $name (это может занять несколько минут)..."
+        info "Настройка yay в $name (может занять несколько минут)..."
         as_user distrobox enter "$name" -- sudo pacman -Sy --noconfirm --needed base-devel git \
             || die "не удалось установить base-devel и git в $name"
         # makepkg отказывается работать от root. Заводим в контейнере
@@ -312,7 +312,7 @@ container_remove() {
         warn "контейнер $name не найден"
         return 0
     fi
-    info "Удаляю контейнер $name..."
+    info "Удаление контейнера $name..."
     as_user distrobox rm --force "$name" || die "не удалось удалить контейнер $name"
     success "[OK] Контейнер $name удалён."
 }
@@ -416,7 +416,7 @@ EOF
 export_app() {
     local container="$1" app="$2" entry name exported=1
 
-    info "Экспортирую $app из $container..."
+    info "Экспорт $app из $container..."
     # distrobox-export --app принимает имя .desktop, а не имя пакета. Раньше
     # сюда передавалось имя пакета, поэтому neovim/nvim и подобные пакеты
     # устанавливались без ярлыка.

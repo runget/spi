@@ -18,8 +18,8 @@ done
 for file in src/spi src/spm src/rdt src/store packages.txt drivers.txt README.md \
             packaging/control packaging/postinst packaging/postrm packaging/conffiles \
             packaging/changelog packaging/copyright packaging/spi.1 packaging/rdt.1 \
-            packaging/spi-store.1 packaging/org.runget.spi.Store.desktop \
-            packaging/icons/org.runget.spi.Store.svg; do
+            packaging/spi-store.1 packaging/org.runget.spi.desktop \
+            packaging/icons/org.runget.spi.svg; do
     [ -f "$ROOT/$file" ] || { echo "Ошибка: отсутствует $file" >&2; exit 1; }
 done
 
@@ -65,12 +65,12 @@ install -Dm644 packaging/changelog        "$STAGE/usr/share/doc/spi/changelog"
 install -Dm644 packaging/spi.1            "$STAGE/usr/share/man/man1/spi.1"
 install -Dm644 packaging/rdt.1            "$STAGE/usr/share/man/man1/rdt.1"
 install -Dm644 packaging/spi-store.1      "$STAGE/usr/share/man/man1/spi-store.1"
-install -Dm644 packaging/org.runget.spi.Store.desktop \
-    "$STAGE/usr/share/applications/org.runget.spi.Store.desktop"
+install -Dm644 packaging/org.runget.spi.desktop \
+    "$STAGE/usr/share/applications/org.runget.spi.desktop"
 install -Dm644 packaging/spi.lintian-overrides \
     "$STAGE/usr/share/lintian/overrides/spi"
-install -Dm644 packaging/icons/org.runget.spi.Store.svg \
-    "$STAGE/usr/share/icons/hicolor/scalable/apps/org.runget.spi.Store.svg"
+install -Dm644 packaging/icons/org.runget.spi.svg \
+    "$STAGE/usr/share/icons/hicolor/scalable/apps/org.runget.spi.svg"
 
 gzip -9n "$STAGE/usr/share/doc/spi/changelog"
 gzip -9n "$STAGE/usr/share/man/man1/spi.1"

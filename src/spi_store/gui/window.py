@@ -1,4 +1,4 @@
-"""Главное окно графического магазина приложений SPI Store.
+"""Главное окно SPI (`spi store`): каталог, источники, подробности.
 
 Раскладка: список источников и категорий слева, сетка приложений по центру,
 панель подробностей справа, журнал операций — отдельной страницей.
@@ -66,11 +66,11 @@ class StoreWindow(Gtk.ApplicationWindow):
     """Окно магазина приложений."""
 
     def __init__(self, application, catalog: Catalog, index, options=None):
-        super().__init__(application=application, title="SPI Store")
+        super().__init__(application=application, title="SPI")
         # Wayland берёт app_id из application_id, X11 — из WM_CLASS. Оба
-        # должны совпадать с org.runget.spi.Store, иначе панель задач ищет
+        # должны совпадать с org.runget.spi, иначе панель задач ищет
         # ярлык по имени процесса и может показать чужое приложение.
-        self.set_wmclass(APP_ID, "SPI Store")
+        self.set_wmclass(APP_ID, "SPI")
         self.set_icon_name(APP_ID)
         icon_file = "/usr/share/icons/hicolor/scalable/apps/%s.svg" % APP_ID
         if os.path.exists(icon_file):
@@ -125,8 +125,8 @@ class StoreWindow(Gtk.ApplicationWindow):
 
         self.header = Gtk.HeaderBar()
         self.header.set_show_close_button(True)
-        self.header.set_title("SPI Store")
-        self.header.set_subtitle("Магазин приложений SPI")
+        self.header.set_title("SPI")
+        self.header.set_subtitle("Установщик пакетов")
         self.set_titlebar(self.header)
 
         button_reload = Gtk.Button()
@@ -816,7 +816,7 @@ class StoreWindow(Gtk.ApplicationWindow):
 
     def _on_preferences(self, *_args) -> None:
         """Настройки: адрес списка пакетов SPI."""
-        dialog = Gtk.Dialog(title="Настройки SPI Store", parent=self, modal=True)
+        dialog = Gtk.Dialog(title="Настройки SPI", parent=self, modal=True)
         dialog.add_button("Отмена", Gtk.ResponseType.CANCEL)
         dialog.add_button("Сохранить", Gtk.ResponseType.OK)
         dialog.set_default_response(Gtk.ResponseType.OK)
@@ -914,10 +914,12 @@ class StoreWindow(Gtk.ApplicationWindow):
         dialog.set_program_name(PRODUCT)
         dialog.set_version(VERSION)
         dialog.set_comments(
-            "Магазин приложений SPI: репозиторий SPI, APT, Flatpak, драйверы "
-            "и контейнеры в одном каталоге.\n\n%s" % CHANNEL_LABEL
+            "Установщик пакетов SPI: репозиторий SPI, APT, Flatpak, драйверы, "
+            "контейнеры Fedora и Arch, архивы /opt.\n\n"
+            "Окно: spi store · терминал: spi store tui · "
+            "контейнеры: spi container\n\n%s" % CHANNEL_LABEL
         )
-        dialog.set_logo_icon_name("org.runget.spi.Store")
+        dialog.set_logo_icon_name("org.runget.spi")
         dialog.set_website("https://github.com/runget/spi")
         dialog.set_website_label("github.com/runget/spi")
         dialog.set_copyright("SPI, GNU GPL v3.0 или новее")
@@ -1075,7 +1077,7 @@ class StoreWindow(Gtk.ApplicationWindow):
             return
         path = None
         for line in lines:
-            for prefix in ("Установка пакета:", "Использую кэш:", "Файл:"):
+            for prefix in ("Установка пакета:", "Кэш:", "Файл:"):
                 if line.startswith(prefix):
                     candidate = line.split(":", 1)[1].strip()
                     if " (" in candidate:

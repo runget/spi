@@ -1,4 +1,4 @@
-"""GUI-режим SPI Store: графический магазин приложений (GTK 3).
+"""Окно SPI (`spi store`) на GTK 3.
 
 Модуль импортируется только в GUI-режиме: терминальный интерфейс
 не должен зависеть от GTK.
@@ -17,7 +17,7 @@ CHANNEL_LABEL = "v4"
 #: Короткая метка для интерфейса.
 SHORT_LABEL = "V4"
 
-APP_ID = "org.runget.spi.Store"
+APP_ID = "org.runget.spi"
 
 __all__ = [
     "PRODUCT",

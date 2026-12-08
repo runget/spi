@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.1
+Name=SPI
+Name[ru]=SPI
+GenericName=Package Installer
+GenericName[ru]=Установщик пакетов
+Comment=SPI package manager: SPI repository, APT, Flatpak, Fedora and Arch containers, /opt archives
+Comment[ru]=Пакетный менеджер SPI: репозиторий SPI, APT, Flatpak, контейнеры Fedora и Arch, архивы /opt
+Exec=spi store
+TryExec=spi
+Icon=org.runget.spi
+Terminal=false
+Categories=System;PackageManager;
+Keywords=spi;packages;install;remove;store;пакеты;установка;удаление;магазин;
+StartupNotify=true
+StartupWMClass=org.runget.spi
+X-GNOME-UsesNotifications=true

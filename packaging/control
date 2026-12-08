@@ -14,12 +14,12 @@ Description: System Package Installer for Runget and Debian-based systems
  repository, distrobox containers (Fedora DNF and Arch AUR), Flatpak,
  local .deb/.rpm files, driver bundles and self-contained tar archives.
  .
- The package also ships SPI Store, an application store with a graphical
- interface (GTK 3) and a terminal interface. The graphical mode shows one
- catalogue built from the SPI repository, APT, Flatpak, driver bundles and
- containers, with icons, descriptions, search, pending updates and one-click
- install, update and remove. Every SPI operation is available from the
- graphical mode. The terminal mode is available as "spi store tui".
+ The "spi store" mode opens a catalogue built from the SPI repository, APT,
+ Flatpak, driver bundles, Fedora and Arch containers and /opt archives, with
+ icons, descriptions, search, pending updates and one-click install, update
+ and remove. It runs as a GTK 3 window, as a full-screen terminal interface
+ ("spi store tui") or as a plain text menu ("spi store --text"). Containers
+ are managed with "spi container".
  .
  This is SPI v4: the interface and the file
  formats are frozen for the v4 series.

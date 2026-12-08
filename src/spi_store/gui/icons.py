@@ -410,7 +410,7 @@ class IconProvider:
             "https://%s/favicon.png" % domain,
             "https://%s/favicon.ico" % domain,
         ]
-        headers = {"User-Agent": "SPI Store/v4"}
+        headers = {"User-Agent": "SPI/v4"}
         for url in urls:
             try:
                 response = requests.get(url, timeout=6, headers=headers)

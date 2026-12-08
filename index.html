@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SPI Store v4 — магазин приложений для Linux</title>
+<title>SPI v4 — установщик пакетов для Linux</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -239,9 +239,9 @@ footer code{font-size:12.5px}
 <header class="appbar">
   <div class="wrap">
     <div class="appicon">
-      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4c-1.1 0-2 .9-2 2v3.01c0 .72.43 1.34 1 1.69V20c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V8.7c.57-.35 1-.97 1-1.69V4c0-1.1-.9-2-2-2zm-5 12H9v-2h6v2zm5-7H4V4h16v3z"/></svg>
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2zm3.7 4.3L6.3 9.7 8.6 12l-2.3 2.3 1.4 1.4 3.7-3.7-3.7-3.7zM12 14h5v-2h-5v2z"/></svg>
     </div>
-    <div class="appbar-title">SPI Store<span>v4 · установщик и магазин</span></div>
+    <div class="appbar-title">SPI<span>v4 · установщик пакетов</span></div>
     <nav>
       <button class="iconbtn" id="themeToggle" title="Сменить тему" aria-label="Сменить тему">
         <svg id="themeIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 000-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/></svg>
@@ -255,7 +255,7 @@ footer code{font-size:12.5px}
   <!-- ===== герой ===== -->
   <div class="hero">
     <div class="eyebrow">РЕЛИЗ v4 · единая версия · терминал и окно</div>
-    <h1>Магазин приложений <em>SPI&nbsp;Store</em> — все функции SPI в одном окне</h1>
+    <h1><em>SPI</em> — установщик пакетов, и один из его режимов — магазин</h1>
     <p>
       <strong>Версия v4</strong> закрывает функциональность: <strong>окно GTK 3</strong>
       с боковой панелью, сеткой плиток с иконками, панелью подробностей, поиском,
@@ -281,7 +281,7 @@ footer code{font-size:12.5px}
     <div class="chips">
       <span class="chip accent">версия <b>v4</b></span>
       <span class="chip assist">интерфейс <b>GTK 3 + TUI</b></span>
-      <span class="chip assist">тестов <b>353 пройдено</b></span>
+      <span class="chip assist">тестов <b>354 пройдено</b></span>
       <span class="chip assist">каталог <b>63 000+ приложений</b></span>
       <span class="chip assist">источников <b>7</b></span>
       <span class="chip assist">статус <b>стабильный релиз</b></span>
@@ -291,7 +291,7 @@ footer code{font-size:12.5px}
   <!-- ===== главный снимок ===== -->
   <section id="gallery" style="padding-top:0">
     <div class="shot">
-      <img src="docs/screenshots/02-catalogue-spi.png" alt="Окно SPI Store: разделы и источники слева, плитки приложений с иконками, подробности справа" loading="lazy">
+      <img src="docs/screenshots/02-catalogue-spi.png" alt="Окно SPI: разделы и источники слева, плитки приложений с иконками, подробности справа" loading="lazy">
       <div class="cap">Единый каталог: слева — разделы, источники и категории, по центру — плитки приложений с иконками, справа — подробности и действия. Сверху — поиск и переключатель разделов.</div>
     </div>
   </section>
@@ -436,8 +436,8 @@ footer code{font-size:12.5px}
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>
       </div>
       <div class="store-card">
-        <b>SPI Store</b>
-        <span>иконки · описания · поиск<br>установка · удаление · журнал</span>
+        <b>SPI</b>
+        <span>каталог, установка и удаление<br>режим <code>spi store</code></span>
       </div>
     </div>
   </section>
@@ -580,7 +580,7 @@ spi store update</pre>
   </section>
 
   <footer>
-    <div>SPI v4 · <code>SPI Store</code> (GTK 3 + TUI)</div>
+    <div>SPI v4 · режим магазина: окно GTK 3, TUI, текст</div>
     <div>GNU GPL v3.0 или новее · SPI 2.0: Kolyadual · v3: parovozvless, kirilldual0987</div>
   </footer>
 </div>

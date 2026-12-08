@@ -1,4 +1,4 @@
-"""Точка входа графического режима SPI Store."""
+"""Точка входа окна SPI (`spi store`)."""
 
 from __future__ import annotations
 

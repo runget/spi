@@ -1,4 +1,4 @@
-"""Полноэкранный интерфейс SPI Store на curses.
+"""Полноэкранный интерфейс `spi store tui` на curses.
 
 Раскладка повторяет структуру графического менеджера приложений:
 список категорий слева, каталог приложений справа, панель подробностей
@@ -420,7 +420,7 @@ class CursesUI:
             return
         self.container_loading.add(kind)
         self.rebuild_sidebar()
-        self.set_message("[..] Загружаю пакеты %s…" % self.actions.container_label(kind))
+        self.set_message("[..] Загрузка пакетов %s…" % self.actions.container_label(kind))
         threading.Thread(target=self._load_container, args=(kind,), daemon=True).start()
 
     def _load_container(self, kind: str) -> None:
@@ -1103,7 +1103,7 @@ class CursesUI:
             self.open_maintenance()
             return
         if key == ord("R"):
-            self.set_message("[..] Перечитываю каталог…")
+            self.set_message("[..] Чтение каталога…")
             self.update_apps = None
             if self.loader is not None:
                 self.loader.reload()
@@ -1267,7 +1267,7 @@ class CursesUI:
             )
         elif action == "reload" and kind:
             self.refresh_containers(kind)
-            self.set_message("[..] Перечитываю пакеты %s…" % self.actions.container_label(kind))
+            self.set_message("[..] Чтение пакетов %s…" % self.actions.container_label(kind))
 
     def start_container_task(self, task: Task, kind: str) -> None:
         self.container_task_kind = kind
@@ -1360,7 +1360,7 @@ class CursesUI:
         for key, description in HELP_LINES:
             lines.append("  %-18s %s" % (key, description))
         lines.append("")
-        lines.append("SPI Store показывает приложения из репозитория SPI, APT,")
+        lines.append("Магазин SPI показывает приложения из репозитория SPI, APT,")
         lines.append("Flatpak, наборов драйверов, контейнеров Fedora и Arch и /opt.")
         lines.append("C — создать, обновить или удалить контейнер; N — установить")
         lines.append("пакет в контейнер по имени; D — драйверы; T — диагностика.")

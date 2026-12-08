@@ -16,8 +16,8 @@ spi (4) unstable; urgency=medium
     и .desktop создаются SPI, если distrobox-export запрещён.
   * Индикатор «установлено» не срабатывает на слово внутри имени чужого
     пакета (исправлено ложное совпадение для коротких имён).
-  * Окно магазина представлено системе как org.runget.spi.Store
-    (app-id и WM-class), ярлык называется org.runget.spi.Store.desktop,
+  * Окно магазина представлено системе как org.runget.spi
+    (app-id и WM-class), ярлык называется org.runget.spi.desktop,
     значок заменён на собственный (терминал с галочкой) — интерфейс
     больше не похож на Aurora Store.
 
@@ -137,7 +137,7 @@ spi (4.1.3~prealpha1) unstable; urgency=medium
   * The operation journal and a separate progress window show the output of
     apt-get, flatpak, spm and rdt line by line.
   * Launchable from the applications menu: spi-store.desktop and the
-    org.runget.spi.Store icon.
+    org.runget.spi icon.
   * Root privileges are requested through polkit (pkexec) with the system
     authorisation dialog.
   * The APT catalogue (63,681 packages) is loaded in the background without
