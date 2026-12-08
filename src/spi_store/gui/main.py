@@ -61,6 +61,11 @@ def main(loader=None, options=None, argv: Optional[List[str]] = None) -> int:
         loader = CatalogueLoader(options)
         loader.load_fast()
 
+    # Единая личность приложения: WM_CLASS, имя в переключателе задач и
+    # иконка берутся отсюда, а не из имени python3. Иначе рабочие окружения
+    # показывают окно как чужое приложение.
+    GLib.set_prgname(APP_ID)
+    GLib.set_application_name(PRODUCT)
     application = StoreApplication(options, loader)
     return application.run([])
 
