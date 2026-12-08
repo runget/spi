@@ -109,6 +109,8 @@ assert_log_not_contains() {
 echo "== Сборка пакета =="
 check_rc "build.sh" 0 ./build.sh "$WORK/dist"
 VERSION="$(awk '/^Version:/{print $2; exit}' packaging/control)"
+# Версия для человека — «v4», версия пакета — «4».
+DISPLAY_VERSION="v${VERSION}"
 DEB="$WORK/dist/spi_v${VERSION}.deb"
 assert_file "deb собран" "$DEB"
 if [ ! -f "$DEB" ]; then
@@ -142,9 +144,9 @@ ok "man-страница rdt корректна"
 
 echo "== Базовый CLI =="
 check_rc "spi version" 0 spi version
-assert_contains "версия ${VERSION}" "SPI ${VERSION}"
+assert_contains "версия ${DISPLAY_VERSION}" "SPI ${DISPLAY_VERSION}"
 check_rc "spi --version" 0 spi --version
-assert_contains "spi --version содержит ${VERSION}" "SPI ${VERSION}"
+assert_contains "spi --version содержит ${DISPLAY_VERSION}" "SPI ${DISPLAY_VERSION}"
 check_rc "spi help" 0 spi help
 assert_contains "help содержит install" "install --apt"
 assert_contains "help содержит раздел обозначений" "Обозначения в выводе"
@@ -382,8 +384,8 @@ assert commands.install_local_file('/tmp/a.txt') is None
 check_rc "модуль иконок импортируется" 0 python3 -c \
     "import sys; sys.path.insert(0, '/usr/share/spi'); import spi_store.gui.icons"
 check_rc "spi store --version" 0 spi store --version
-assert_contains "версия магазина" "${VERSION}"
-assert_contains "метка сборки магазина" "(v4)"
+assert_contains "версия магазина" "${DISPLAY_VERSION}"
+assert_contains "метка сборки магазина" "${DISPLAY_VERSION}"
 check_rc "spi-store доступен в PATH" 0 spi-store --version
 assert_eq "spi-store — симлинк на /usr/share/spi/store" \
     "$(readlink -f /usr/bin/spi-store)" "/usr/share/spi/store"
@@ -409,7 +411,7 @@ check_rc "spi store без TTY завершается" 0 bash -c \
 assert_contains "текстовый режим показывает меню" "Главное меню"
 assert_contains "текстовый режим показывает каталог" "good"
 check_rc "текстовый режим: загруженные файлы" 0 bash -c \
-    "printf '6\n3\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+    "printf '7\n3\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
 assert_contains "список загрузок пуст" "Загруженных пакетов нет"
 check_rc "текстовый режим: установка из файла" 0 bash -c \
     "printf '5\n1\n/nonexistent/file.deb\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
@@ -421,7 +423,7 @@ check_rc "текстовый режим: установка из другого 
     "printf '5\n2\n\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
 assert_contains "текстовый режим: выбор Fedora" "Fedora"
 check_rc "текстовый режим: настройки" 0 bash -c \
-    "printf '7\n\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
+    "printf '9\n\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak"
 assert_contains "текстовый режим: адрес списка пакетов" "Адрес списка пакетов"
 check_rc "spi store updates" 0 env $STORE_ENV spi store updates
 assert_not_contains "spi store updates без ошибок" "[!]"
@@ -444,6 +446,11 @@ else
 fi
 
 echo "== Установка через SPI Store =="
+# Реестр spm помнит прошлые установки: убираем хвосты, иначе каталог
+# покажет good уже установленным и магазин предложит «Удалить».
+spi remove --apt spi-test >/dev/null 2>&1 || true
+rm -f "$STORE_STATE/resolved.json"
+check_rc "перед установкой пакета нет" 1 dpkg-query -W -f='${Status}' spi-test
 printf '1\n2\n1\nд\n0\n0\n' | env $STORE_ENV spi store --text --source spi --no-apt --no-flatpak >"$WORK/store.log" 2>&1
 assert_file_contains "магазин сообщил об установке" "установлен" "$WORK/store.log"
 check_rc "пакет spi-test установлен магазином" 0 dpkg-query -W -f='${Status}' spi-test
@@ -633,7 +640,7 @@ check_rc "удаление приложения со ссылкой" 0 spi remov
 echo "== Драйверы =="
 printf 'test:coreutils\n' >"$WORK/drivers.txt"
 check_rc "rdt version" 0 /usr/share/spi/rdt version
-assert_contains "версия rdt" "RDT ${VERSION}"
+assert_contains "версия rdt" "RDT ${DISPLAY_VERSION}"
 check_rc "rdt доступен в PATH" 0 rdt version
 assert_eq "rdt — симлинк на /usr/share/spi/rdt" \
     "$(readlink -f /usr/bin/rdt)" "/usr/share/spi/rdt"
@@ -923,8 +930,8 @@ check_rc "spi help упоминает магазин" 0 \
     grep -q 'spi store' src/spi
 check_rc "список пакетов не перезаписан обновлением" 0 sh -c \
     "! grep -q 'Обновлено автоматически SPM' packages.txt"
-check_rc "версия пакета — 4.3.0" 0 \
-    grep -q 'Version: 4.3.0$' packaging/control
+check_rc "версия пакета — 4" 0 \
+    grep -q 'Version: 4$' packaging/control
 check_rc "в control есть GTK-зависимости" 0 \
     grep -q 'gir1.2-gtk-3.0' packaging/control
 check_rc "repo-update по умолчанию — upstream Kolyadual" 0 \

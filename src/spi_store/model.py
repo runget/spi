@@ -10,14 +10,22 @@ SOURCE_SPI = "spi"
 SOURCE_APT = "apt"
 SOURCE_FLATPAK = "flatpak"
 SOURCE_DRIVERS = "drivers"
+SOURCE_YUM = "yum"
+SOURCE_AUR = "aur"
+SOURCE_ARCHIVE = "archive"
 
 ALL_SOURCES = (SOURCE_SPI, SOURCE_APT, SOURCE_FLATPAK, SOURCE_DRIVERS)
+#: Источники, которые есть только при запущенных контейнерах или в /opt.
+CONTAINER_SOURCES = (SOURCE_YUM, SOURCE_AUR)
 
 SOURCE_LABELS = {
     SOURCE_SPI: "SPI",
     SOURCE_APT: "APT",
     SOURCE_FLATPAK: "Flatpak",
     SOURCE_DRIVERS: "Драйверы",
+    SOURCE_YUM: "Fedora",
+    SOURCE_AUR: "Arch",
+    SOURCE_ARCHIVE: "Архив",
     # Виртуальные источники раздела «Обновления».
     "apt-update": "APT",
     "flatpak-update": "Flatpak",
@@ -227,6 +235,10 @@ class Catalog:
 
     def clear(self) -> None:
         self.apps = []
+
+    def remove_source(self, source: str) -> None:
+        """Убирает из каталога записи источника (контейнер удалён или перечитан)."""
+        self.apps = [app for app in self.apps if app.source != source]
 
     # -- выборки ----------------------------------------------------------
 
